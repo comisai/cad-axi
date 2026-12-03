@@ -4,11 +4,19 @@ import { writeFileSync } from 'node:fs';
 import type { CommandInput, CommandResult } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import type { Drawing, Entity } from '../model/drawing.ts';
-import { ocs, primPoints, then } from '../model/geometry.ts';
+import { type Box, ocs, primPoints, then } from '../model/geometry.ts';
 import { collectTexts } from '../model/texts.ts';
 import { walk } from '../model/world.ts';
 import { listOutput, type Row, recordOutput } from '../output/views.ts';
-import { aciColor, boxOf, placed, type Shape, svg } from '../picture/svg.ts';
+import {
+  aciColor,
+  boxOf,
+  clipShape,
+  placed,
+  type Shape,
+  svg,
+  textIn,
+} from '../picture/svg.ts';
 import { CURVES, worldPrims } from '../takeoff/lengths.ts';
 import {
   list,
@@ -23,6 +31,24 @@ import {
 } from './common.ts';
 
 const MAX_POINTS = 2_000_000;
+
+/** A box split 2 by 2, as --region values, rounded outward to whole units. */
+function quarters(b: Box): string {
+  const x0 = Math.floor(b.x0);
+  const y0 = Math.floor(b.y0);
+  const x1 = Math.max(Math.ceil(b.x1), x0 + 2);
+  const y1 = Math.max(Math.ceil(b.y1), y0 + 2);
+  const xm = Math.round((x0 + x1) / 2);
+  const ym = Math.round((y0 + y1) / 2);
+  return [
+    [x0, y0, xm, ym],
+    [xm, y0, x1, ym],
+    [x0, ym, xm, y1],
+    [xm, ym, x1, y1],
+  ]
+    .map((q) => q.join(','))
+    .join(' ');
+}
 
 function fileArg(input: CommandInput, i = 0, name = '<file>'): string {
   const file = input.positionals[i];
@@ -41,16 +67,39 @@ export async function renderCommand(input: CommandInput): Promise<string> {
     list(input.values, 'layer').map((l) => pickLayer(d, l)),
   );
   const all = input.values.all === true;
+  const limit = positiveInt(input.values, 'max-points', MAX_POINTS, MAX_POINTS);
   const shapes: Shape[] = [];
   let points = 0;
-  const push = (s: Shape) => {
+  // Past the limit, keep walking only to find the extents to suggest regions in.
+  let over = null as Box | null;
+  const grow = (b: Box, s: Shape) => {
+    for (const p of s.points) {
+      if (p[0] < b.x0) b.x0 = p[0];
+      if (p[0] > b.x1) b.x1 = p[0];
+      if (p[1] < b.y0) b.y0 = p[1];
+      if (p[1] > b.y1) b.y1 = p[1];
+    }
+  };
+  const keep = (s: Shape) => {
     points += s.points.length;
-    if (points > MAX_POINTS)
-      throw new AxiError(
-        'too_large',
-        'The picture would hold more points than this tool draws. Draw one region or fewer layers.',
-      );
+    if (over) return grow(over, s);
+    if (points > limit) {
+      over = boxOf(shapes, []) ?? {
+        x0: Number.POSITIVE_INFINITY,
+        y0: Number.POSITIVE_INFINITY,
+        x1: Number.NEGATIVE_INFINITY,
+        y1: Number.NEGATIVE_INFINITY,
+      };
+      grow(over, s);
+      shapes.length = 0;
+      return;
+    }
     shapes.push(s);
+  };
+  // Inside a region, each primitive is cut to the box before it is counted.
+  const push = (s: Shape) => {
+    if (!region) return keep(s);
+    for (const part of clipShape(s, region)) keep(part);
   };
   for (const item of walk(d, owners, { dimensions: true })) {
     if (item.hidden && !all) continue;
@@ -78,8 +127,21 @@ export async function renderCommand(input: CommandInput): Promise<string> {
     input.values['no-text'] === true
       ? []
       : collectTexts(d, owners).filter(
-          (t) => (all || !t.hidden) && (!wanted.size || wanted.has(t.layer)),
+          (t) =>
+            (all || !t.hidden) &&
+            (!wanted.size || wanted.has(t.layer)) &&
+            (!region || textIn(t, region)),
         );
+  if (over) {
+    const seen: Box = over;
+    for (const t of texts)
+      grow(seen, { points: [t.at], closed: false, color: '' });
+    throw new AxiError(
+      'too_large',
+      `The picture would hold more than ${limit} points. Draw one of the suggested regions with --region, or fewer layers with --layer.`,
+      { points, limit, suggested_regions: quarters(seen) },
+    );
+  }
   const box = region ?? boxOf(shapes, texts);
   if (!box)
     throw new AxiError('not_found', 'That space holds nothing to draw.');

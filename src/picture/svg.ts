@@ -2,7 +2,13 @@
 // the SVG but numbers and escaped text: no links, scripts, images or fonts.
 
 import type { P3 } from '../model/drawing.ts';
-import { apply, type Box, primPoints } from '../model/geometry.ts';
+import {
+  apply,
+  type Box,
+  clipRange,
+  inBox,
+  primPoints,
+} from '../model/geometry.ts';
 import type { TextItem } from '../model/texts.ts';
 
 export interface Shape {
@@ -94,6 +100,71 @@ export function boxOf(
   if (y1 === y0) y1 = y0 + 1;
   return { x0, y0, x1, y1 };
 }
+
+const lerp = (a: P3, b: P3, t: number): P3 =>
+  t === 0
+    ? a
+    : t === 1
+      ? b
+      : [
+          a[0] + (b[0] - a[0]) * t,
+          a[1] + (b[1] - a[1]) * t,
+          a[2] + (b[2] - a[2]) * t,
+        ];
+
+/**
+ * The parts of a shape inside a box, in XY. A shape wholly inside comes back
+ * whole; one that crosses the box comes back as open runs cut at its edges.
+ */
+export function clipShape(s: Shape, box: Box): Shape[] {
+  const pts = s.points;
+  if (!pts.length) return [];
+  let x0 = Number.POSITIVE_INFINITY;
+  let y0 = Number.POSITIVE_INFINITY;
+  let x1 = Number.NEGATIVE_INFINITY;
+  let y1 = Number.NEGATIVE_INFINITY;
+  for (const p of pts) {
+    if (p[0] < x0) x0 = p[0];
+    if (p[0] > x1) x1 = p[0];
+    if (p[1] < y0) y0 = p[1];
+    if (p[1] > y1) y1 = p[1];
+  }
+  if (x0 > box.x1 || x1 < box.x0 || y0 > box.y1 || y1 < box.y0) return [];
+  if (x0 >= box.x0 && x1 <= box.x1 && y0 >= box.y0 && y1 <= box.y1) return [s];
+  if (pts.length === 1) return [];
+  const path = s.closed ? [...pts, pts[0] as P3] : pts;
+  const runs: P3[][] = [];
+  let open: P3[] | null = null;
+  let startsAtFirst = false;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i] as P3;
+    const b = path[i + 1] as P3;
+    const r = clipRange(a, b, box);
+    // A segment that only touches the box draws nothing.
+    if (!r || (r[1] === r[0] && (a[0] !== b[0] || a[1] !== b[1]))) {
+      open = null;
+      continue;
+    }
+    if (open && r[0] === 0) open.push(lerp(a, b, r[1]));
+    else {
+      open = [lerp(a, b, r[0]), lerp(a, b, r[1])];
+      runs.push(open);
+      if (i === 0 && r[0] === 0) startsAtFirst = true;
+    }
+    if (r[1] !== 1) open = null;
+  }
+  // A closed outline cut open at the box joins its last run to its first.
+  const last = runs.at(-1);
+  if (s.closed && startsAtFirst && open && last === open && runs.length > 1) {
+    const first = runs.shift() as P3[];
+    last.push(...first.slice(1));
+  }
+  return runs.map((points) => ({ points, closed: false, color: s.color }));
+}
+
+/** Text that sits in a box, by its insertion point. */
+export const textIn = (t: TextItem, box: Box): boolean =>
+  inBox(box, t.at[0], t.at[1]);
 
 export function svg(
   shapes: readonly Shape[],
