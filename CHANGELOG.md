@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. The details are in the list below.
+
+- `info` always adds `cache` (`hit`, `miss` or `off`). It adds `model_views` when viewports show model space. `info --full` adds `read_notes` when the reader sent messages, and `overlaid_viewports` when two viewports print on the same place. Its second hint under `help` can differ.
+- `info` unit evidence: viewport rows add `scale` and `view_box`, and the layout's paper view is found by its view centre, so which viewports count as scale evidence can differ.
+- `editable` can now be `yes` for a drawing with hatches, splines or dimensions. `editable_reason` can add what only a DXF copy would drop. In a DXF source, hatches and splines are named `HATCH (in DXF)` and `SPLINE (in DXF)`, in `editable_reason` and in the `would_lose` field `first`.
+- `convert` and `edit` to DXF succeed where the three default materials were the only refusal. `warnings` then has one more entry. `would_lose` can add `dxf_only`.
+- `measure --by size`: `basis` has a new value, `label (leader)`, beside `label` and `none`. The `labels` line now reads `<n> sized these runs (<m> through a leader line), …`. A `joined` line appears when label pieces were joined. Sizes and the metres under each size can differ from 0.2.2 on the same drawing.
+- `runs`: saved JSON adds `label_parts`, and its `basis` can be `label (leader)`. `runs --full` adds the columns `label_parts` and `basis`.
+- `measure --by color` or `--by linetype` with `--group` or `--layer` names its rows `<name> · <value>`.
+- `query` rows for viewports have a new `detail` text and add `scale` and `view_box`.
+- `render --region` draws only what is inside the box. A `too_large` refusal adds `points`, `limit` and `suggested_regions`.
+- A `.dwg` or `.dxf` file that does not start like a drawing now answers `damaged`, not `not_cad`.
+- New: the command `overlap` and its code `no_overlap`; `texts --lines`; `query --match` with `match_counts`; `blocks --by family`; the `edit` operation `set_layer_props`, with `layers_changed` in the result; `diff` can report `data`.
+- Reading commands now write a cache of what they read under `$XDG_CACHE_HOME/cad-axi` or `~/.cache/cad-axi`. Set `CAD_AXI_CACHE=off` to keep nothing.
+
+### All changes
 
 - A drawing already read is not parsed again. After a successful read the engine's records are kept in a private cache (`$XDG_CACHE_HOME/cad-axi` or `~/.cache/cad-axi`, folder 0700, entries 0600, at most 512 MB, least recently used dropped first), and the next reading command on the same file replays them and prints the same output. On an invented 10 MB DWG with 330,000 entities, a kept read took `info` from 5.0 s to 0.1 s, `blocks` from 6.7 s to 1.1 s and `layers` from 9.5 s to 2.6 s. A first read costs about what it did before.
 - An entry belongs to one file path, size, modification time and SHA-256, one engine build and one way of reading (`info` reads less than `layers` does, so each parses once), so a changed file is read again. A failed read is never kept, and a damaged entry is read as missing.
