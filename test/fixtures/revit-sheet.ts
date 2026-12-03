@@ -123,8 +123,24 @@ const line = (
   [31, '0.0'],
 ];
 
-/** The sheet, as DXF: the tests turn it into a DWG with the engine. */
-export function revitSheetDxf(): Buffer {
+/** A class declaration, for an object type the CAD library does not know. */
+const dxfClass = (name: string, cpp: string, app: string): DxfPair[] => [
+  [0, 'CLASS'],
+  [1, name],
+  [2, cpp],
+  [3, app],
+  [90, '1'],
+  [91, '1'],
+  [280, '0'],
+  [281, '0'],
+];
+
+/**
+ * The sheet, as DXF: the tests turn it into a DWG with the engine. With
+ * `unknown`, it also holds a section view style and an Advance Steel record,
+ * object types the CAD library does not know.
+ */
+export function revitSheetDxf(unknown = false): Buffer {
   const pipe = 'P-SANR-PIPE';
   const tag = 'P-SANR-TAG';
   return writeDxf({
@@ -175,7 +191,23 @@ export function revitSheetDxf(): Buffer {
         ['ACAD_IMAGE_DICT', 'A010'],
         ['ACAD_IMAGE_VARS', 'A012'],
         ['ACME_SHEET_EXPORT', 'A020'],
+        ...(unknown
+          ? ([
+              ['ACAD_SECTION_VIEW_STYLE', 'A060'],
+              ['AST_DWG_ID', 'A062'],
+            ] as Array<[string, string]>)
+          : []),
       ],
+      classes: unknown
+        ? [
+            ...dxfClass(
+              'ACDBSECTIONVIEWSTYLE',
+              'AcDbSectionViewStyle',
+              'ObjectDBX Classes',
+            ),
+            ...dxfClass('ASTDWGID', 'AstDwgId', 'AdvanceSteel'),
+          ]
+        : [],
       modelXdict: 'A040',
       model: [
         ...line('A030', pipe, [0, 4000], [6000, 4000], 'A031'),
@@ -289,6 +321,22 @@ export function revitSheetDxf(): Buffer {
         [5, 'A0F0'],
         [331, 'A034'],
         [5, 'A0F2'],
+        ...(unknown
+          ? ([
+              ...dict('A060', '$ROOT', [['Metric50', 'A061']]),
+              [0, 'ACDBSECTIONVIEWSTYLE'],
+              [5, 'A061'],
+              [330, 'A060'],
+              [100, 'AcDbModelDocViewStyle'],
+              [70, '0'],
+              [3, 'Metric50'],
+              [0, 'ASTDWGID'],
+              [5, 'A062'],
+              [330, '$ROOT'],
+              [100, 'AstDwgId'],
+              [1, 'invented-drawing-id'],
+            ] as DxfPair[])
+          : []),
       ],
     },
   });

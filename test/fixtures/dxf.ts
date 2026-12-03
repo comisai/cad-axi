@@ -172,6 +172,8 @@ export interface DxfRaw {
   root: Array<[string, string]>;
   /** The extension dictionary of the model space block record. */
   modelXdict?: string;
+  /** The CLASSES section's content, for object types it must declare. */
+  classes?: DxfPair[];
   model?: DxfPair[];
   paper?: DxfPair[];
   objects: DxfPair[];
@@ -325,9 +327,10 @@ export function writeDxf(d: DxfDrawing): Buffer {
   o.g(5, 'FFFF');
   o.g(0, 'ENDSEC');
 
-  // CLASSES (none needed)
+  // CLASSES (only those a raw object needs)
   o.g(0, 'SECTION');
   o.g(2, 'CLASSES');
+  for (const [code, value] of d.raw?.classes ?? []) o.g(code, value);
   o.g(0, 'ENDSEC');
 
   // TABLES

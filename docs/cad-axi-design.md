@@ -324,7 +324,7 @@ Every edit passes five checks.
 | `unknown_layer`, `unknown_block`, `unknown_handle` | A name or handle the file does not hold |
 | `no_overlap` | `overlap` found no shift that lays view B on view A, two shifts fit almost as well, or nothing of B lies on A at the shift |
 | `invalid_spec` | A specification or operations file fails validation; the row says which field |
-| `would_lose` | The source holds classes the writer cannot carry. `losses` is the count `info` gives; what only a DXF copy would drop is named in `dxf_only` |
+| `would_lose` | The source holds classes the writer cannot carry. `losses` is the count `info` gives; what only a DXF copy would drop is named in `dxf_only`; object types the CAD library cannot read at all are named in plain words in `unknown_types` |
 | `exists` | The output file is already there |
 | `verify_failed` | The written file did not match what was asked |
 | `timed_out` | `COMIS_DEADLINE` came, or the engine's time limit |

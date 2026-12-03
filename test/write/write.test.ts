@@ -1115,6 +1115,56 @@ describe('a sheet exported from a building model', () => {
     assert.equal(after.filter((c) => c.name === 'XRECORD').length, 2);
   });
 
+  it('names the object types the CAD library cannot read, and points to the overlay', async () => {
+    writeFileSync(join(dir, 'revit-unknown.dxf'), revitSheetDxf(true));
+    const info = await ok('info', 'revit-unknown.dxf');
+    assert.match(
+      String(info.editable_reason),
+      /cannot read, which no copy can keep: section view styles \(ACDBSECTIONVIEWSTYLE\), Advance Steel records \(ASTDWGID\);/,
+    );
+    const doc = await fails(
+      'would_lose',
+      'edit',
+      'revit-unknown.dxf',
+      '--ops',
+      opsFile('revit-unknown.json', [{ op: 'add_layer', name: 'REV' }]),
+      '--out',
+      'revit-unknown-edited.dwg',
+    );
+    assert.equal(
+      doc.unknown_types,
+      'section view styles (ACDBSECTIONVIEWSTYLE), Advance Steel records (ASTDWGID)',
+    );
+    assert.match(String(doc.message), /create --like <file>/);
+    assert.match(String(doc.message), /--out <name>\.dxf/);
+    // The overlay the refusal points to is written, as DWG and as DXF.
+    writeFileSync(
+      join(dir, 'revit-note.json'),
+      JSON.stringify({
+        layers: [{ name: 'REV', color: 1 }],
+        entities: [
+          {
+            kind: 'text',
+            layer: 'REV',
+            at: [0, 0],
+            height: 100,
+            value: 'Rev A',
+          },
+        ],
+      }),
+    );
+    for (const out of ['revit-note.dwg', 'revit-note.dxf'])
+      await ok(
+        'create',
+        '--like',
+        'revit-unknown.dxf',
+        '--spec',
+        'revit-note.json',
+        '--out',
+        out,
+      );
+  });
+
   it('converts to 2013, and refuses versions and formats that change the records', async () => {
     await ok(
       'convert',

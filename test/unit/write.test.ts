@@ -824,6 +824,33 @@ describe('the verify step', () => {
     assert.equal(preflight(d).editable, true);
   });
 
+  it('names object types the library cannot read in plain words, and points to the overlay', () => {
+    const d = drawing([]);
+    d.classes = [
+      ['SUN', 'SCENEOE'],
+      ['ACDBSECTIONVIEWSTYLE', 'ObjectDBX Classes'],
+      ['ASTDWGID', 'AdvanceSteel'],
+      ['ASTCOUNTER', 'AdvanceSteel'],
+      ['CELLSTYLEMAP', 'ObjectDBX Classes'],
+    ].map(([name, app]) => ({
+      name: name as string,
+      cpp: '',
+      app: app as string,
+      instances: 1,
+      entity: false,
+      // The engine counts the objects its library read as unknown.
+      unknown: name === 'CELLSTYLEMAP' ? 0 : 1,
+    }));
+    const pf = preflight(d);
+    assert.equal(pf.editable, false);
+    assert.equal(pf.losses.length, 5);
+    assert.equal(pf.losses.filter((l) => l.unknown).length, 4);
+    assert.match(
+      pf.reason,
+      /^it holds objects the CAD library cannot read, which no copy can keep: section view styles \(ACDBSECTIONVIEWSTYLE\), Advance Steel records \(ASTCOUNTER, ASTDWGID\), sun settings \(SUN\); it holds 1 other kind the writer is not verified to keep: CELLSTYLEMAP \(1\); draw the changes as an overlay with `create --like <file>`, written as DWG, or as DXF with `--out <name>.dxf`$/,
+    );
+  });
+
   it('a DXF copy is not refused for the three default materials, only for others', () => {
     const d = drawing([]);
     d.objects = [{ name: 'MATERIAL', count: 3, unknown: false, defaults: 3 }];

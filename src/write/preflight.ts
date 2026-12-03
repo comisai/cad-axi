@@ -119,6 +119,33 @@ export interface Loss {
   name: string;
   count: number;
   what: 'entity' | 'class' | 'object';
+  /** An object type the CAD library does not know: no copy can keep it. */
+  unknown?: true;
+}
+
+/**
+ * What the object types the library does not know are, in plain words. Sheets
+ * exported from building models and drawings saved by AutoCAD hold these.
+ */
+const PLAIN: Record<string, string> = {
+  SUN: 'sun settings',
+  ACDBSECTIONVIEWSTYLE: 'section view styles',
+  ACDBDETAILVIEWSTYLE: 'detail view styles',
+};
+
+/** The unknown object types of a list, named in plain words, grouped. */
+export function unknownTypes(list: readonly Loss[]): string {
+  const groups = new Map<string, string[]>();
+  for (const l of list) {
+    if (!l.unknown) continue;
+    const what =
+      PLAIN[l.name] ??
+      (/^AST/.test(l.name) ? 'Advance Steel records' : `${l.name} records`);
+    groups.set(what, [...(groups.get(what) ?? []), l.name]);
+  }
+  return [...groups]
+    .map(([what, names]) => `${what} (${names.join(', ')})`)
+    .join(', ');
 }
 
 export interface Preflight {
@@ -202,12 +229,30 @@ export function preflight(
       });
   }
   // An entity class is judged by its entities' kind above.
+  // A class whose objects the library read as unknown, or an unknown object
+  // found in a dictionary, is a type no copy can keep.
+  const unknownNames = new Set([
+    ...d.classes.filter((c) => !c.entity && c.unknown > 0).map((c) => c.name),
+    ...d.objects.filter((o) => o.unknown).map((o) => o.name),
+  ]);
+  const flag = (name: string) =>
+    unknownNames.has(name) ? { unknown: true as const } : {};
   for (const c of d.classes)
     if (c.instances > 0 && !c.entity && !VERIFIED_CLASSES.has(c.name))
-      losses.push({ name: c.name, count: c.instances, what: 'class' });
+      losses.push({
+        name: c.name,
+        count: c.instances,
+        what: 'class',
+        ...flag(c.name),
+      });
   for (const o of d.objects)
     if (o.unknown || !VERIFIED_OBJECTS.has(o.name))
-      losses.push({ name: o.name, count: o.count, what: 'object' });
+      losses.push({
+        name: o.name,
+        count: o.count,
+        what: 'object',
+        ...flag(o.name),
+      });
     else if (DWG_ONLY_OBJECTS.has(o.name) && o.count > 0) {
       const loss: Loss = {
         name: `${o.name} (in DXF)`,
@@ -248,19 +293,30 @@ export function preflight(
       .slice(0, 4)
       .map((l) => `${l.name} (${l.count})`)
       .join(', ')}${list.length > 4 ? ', …' : ''}`;
+  // Object types the library does not know are named in plain words first:
+  // no version or format of the copy keeps them.
+  const unknown = unique.filter((l) => l.unknown);
+  const other = unique.filter((l) => !l.unknown);
   const why = [
-    ...(unique.length
+    ...(unknown.length
       ? [
-          `it holds ${unique.length} kind${unique.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(unique)}`,
+          `it holds objects the CAD library cannot read, which no copy can keep: ${unknownTypes(unknown)}`,
+        ]
+      : []),
+    ...(other.length
+      ? [
+          `it holds ${unknown.length ? `${other.length} other` : other.length} kind${other.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(other)}`,
         ]
       : []),
     ...(dxfOnly.length
       ? [`a DXF copy would ${unique.length ? 'also ' : ''}${dxfDrops(dxfOnly)}`]
       : []),
   ].join('; ');
-  const advice = unique.length
-    ? 'draw changes as an overlay with `create --like`'
-    : 'write a DWG instead';
+  const advice = unknown.length
+    ? 'draw the changes as an overlay with `create --like <file>`, written as DWG, or as DXF with `--out <name>.dxf`'
+    : unique.length
+      ? 'draw changes as an overlay with `create --like`'
+      : 'write a DWG instead';
   return {
     editable: false,
     reason: `${why}; ${advice}`,
