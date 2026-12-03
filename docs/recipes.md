@@ -40,6 +40,8 @@ cad-axi measure plan.dwg --by size --layer SAN --layer RAIN --layer F --layer CW
 cad-axi runs plan.dwg --layer F --layer CW
 ```
 
+A tag set away from its pipe sizes it through a leader line on the tag's layer; those rows read `label (leader)`. Measure the centre-line layer where a pipe is drawn by its two edges and a centre line.
+
 A label with a system code, such as `F-Ø3"`, sizes only runs of the group with that code. A label as close to two groups' runs sizes neither. An unlabelled run stays unsized: read it on the drawing; never guess.
 
 ## Systems that span several layers

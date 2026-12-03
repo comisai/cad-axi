@@ -22,6 +22,8 @@ export interface TextItem {
   tag: string | null;
   /** The innermost block it lies in, or null. */
   block: string | null;
+  /** The handle of the space's insert it lies in, or null. */
+  insert: string | null;
   raw: string;
   text: string;
   decoded: Decoded;
@@ -111,6 +113,7 @@ export function collectTexts(
     m: Mat,
     layer: string,
     block: string | null,
+    insert: string | null,
     hidden: boolean,
     depth: number,
   ) => {
@@ -137,6 +140,7 @@ export function collectTexts(
       layer,
       tag: 'tag' in e && e.tag ? e.tag : null,
       block,
+      insert,
       raw,
       text: view.text,
       decoded: view.decoded,
@@ -152,7 +156,16 @@ export function collectTexts(
   for (const item of walk(d, owners)) {
     const e = item.e;
     if (e.kind === 'TEXT' || e.kind === 'MTEXT')
-      add(e, e.kind, item.m, item.layer, item.block, item.hidden, item.depth);
+      add(
+        e,
+        e.kind,
+        item.m,
+        item.layer,
+        item.block,
+        item.insert,
+        item.hidden,
+        item.depth,
+      );
     else if (e.kind === 'INSERT')
       for (const a of e.attribs ?? []) {
         const layer = item.depth > 0 && a.layer === '0' ? item.layer : a.layer;
@@ -162,6 +175,7 @@ export function collectTexts(
           item.m,
           layer,
           e.block ?? null,
+          item.insert,
           item.hidden,
           item.depth,
         );

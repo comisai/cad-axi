@@ -16,6 +16,8 @@ export interface LinePiece {
   layer: string;
   /** The innermost block it lies in, or null. */
   block: string | null;
+  /** The handle of the space's insert it lies in, or null. */
+  insert?: string | null;
   text: string;
   at: P3;
   height: number;
@@ -28,6 +30,7 @@ export interface TextLine {
   text: string;
   layer: string;
   block: string | null;
+  insert: string | null;
   /** Where the first piece is placed. */
   at: P3;
   /** The first piece's height. */
@@ -135,7 +138,7 @@ export function joinLines<T extends LinePiece>(
       single.push(p);
       continue;
     }
-    const key = `${p.layer}\u0000${p.block ?? ''}`;
+    const key = `${p.layer}\u0000${p.block ?? ''}\u0000${p.insert ?? ''}`;
     const list = groups.get(key);
     if (list) list.push(p);
     else groups.set(key, [p]);
@@ -147,6 +150,7 @@ export function joinLines<T extends LinePiece>(
       text: items.map((p) => p.text.trim()).join(' '),
       layer: first.layer,
       block: first.block,
+      insert: first.insert ?? null,
       at: first.at,
       height: first.height,
       rotation,

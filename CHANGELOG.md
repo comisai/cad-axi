@@ -5,6 +5,9 @@
 - Size labels that a program wrote in pieces on one baseline, such as `Ø`, `160`, `-`, `1.0` and `%`, are joined into one line before `measure --by size` and `runs` read their size. Pieces join when they share layer, block, rotation and height, lie within 0.6 text heights of the baseline and sit at most 2.5 text heights apart along it. Repeated texts at the same point count once. Two pieces that each state a size stay two labels. The result head says how many pieces were joined, in `joined`.
 - `texts --lines` prints one row per joined line, with `text`, `at`, `height`, `parts` and the `handles` of its pieces, in visual order. `--match` then searches the joined text. Without `--lines`, `texts` is unchanged.
 - `runs --full` adds `label_parts`, and `runs --save` adds `label_parts`: the handles of the texts each run's labels were joined from.
+- A leader line now carries a size label to its pipe: a line, polyline or `LEADER` on the label's layer, or on a layer whose name contains it, with one end within one text height of the label and the other on or within one text height of a run. Only the far end counts. Such a run's basis is `label (leader)`, in `measure --by size`, `runs --full` and saved JSON, and the `labels` line says how many labels used a leader. Leaders are tried before the reach.
+- A layer and its centre-line layer (`X` with `X-CNTR`, `X-CL` or `X-AXIS`) are one pipe drawn twice: they no longer compete for a label, and a label sizes both.
+- A size label now sizes only runs drawn where it is: in the space itself, or inside the same block insert. Linework inside other inserts, such as symbols or a bound drawing, no longer takes a label or competes for it. Leader lines, and underlines and frames within a label's box, no longer compete either.
 
 ## 0.2.2
 

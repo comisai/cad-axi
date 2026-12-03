@@ -53,7 +53,7 @@ const REACH: FlagSpec = {
   type: 'string',
   value: '<n>',
   summary:
-    'A size label may sit this many of its text heights from its run, default 3',
+    'A size label without a leader line may sit this many of its text heights from its run, default 3',
 };
 const OUT: FlagSpec = {
   type: 'string',

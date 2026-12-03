@@ -5,7 +5,7 @@
 //
 // It writes only what the tests need: layers, linetypes, text styles, blocks
 // with attribute definitions, external reference blocks, and the entities
-// LINE, LWPOLYLINE, ARC, CIRCLE, ELLIPSE, SPLINE, POINT, TEXT, MTEXT and
+// LINE, LWPOLYLINE, ARC, CIRCLE, ELLIPSE, SPLINE, POINT, LEADER, TEXT, MTEXT and
 // INSERT with attributes, in model space, paper space or a block.
 
 export type Xyz = [number, number, number] | [number, number];
@@ -64,6 +64,7 @@ export type Ent =
       ctrl: Xyz[];
     }
   | { kind: 'POINT'; layer: string; at: Xyz }
+  | { kind: 'LEADER'; layer: string; pts: Xyz[] }
   | {
       kind: 'TEXT';
       layer: string;
@@ -638,6 +639,16 @@ function entity(o: Out, e: Ent, owner: string, paper: boolean): void {
       o.g(74, 0);
       for (const k of e.knots) o.g(40, k);
       for (const c of e.ctrl) point(o, 10, c);
+      return;
+    case 'LEADER':
+      common(o, 'LEADER', owner, paper, e);
+      o.g(100, 'AcDbLeader');
+      o.g(3, 'STANDARD');
+      o.g(71, 1);
+      o.g(72, 0);
+      o.g(73, 3);
+      o.g(76, e.pts.length);
+      for (const p of e.pts) point(o, 10, p);
       return;
     case 'POINT':
       common(o, 'POINT', owner, paper, e);

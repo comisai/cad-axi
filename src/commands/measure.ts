@@ -3,10 +3,11 @@
 import type { CommandInput } from '../cli/table.ts';
 import { usage } from '../errors.ts';
 import type { Drawing } from '../model/drawing.ts';
-import type { Box } from '../model/geometry.ts';
+import { apply, type Box } from '../model/geometry.ts';
 import { joinLines, type Lines } from '../model/lines.ts';
 import { collectTexts } from '../model/texts.ts';
 import { metres, needMetres, unitsOf } from '../model/units.ts';
+import { walk } from '../model/world.ts';
 import { listOutput, type Row } from '../output/views.ts';
 import {
   elevationFields,
@@ -15,7 +16,13 @@ import {
   piecesOf,
 } from '../takeoff/lengths.ts';
 import { findRuns, type Run } from '../takeoff/runs.ts';
-import { sizeLabels, sizeOf, sizeRuns } from '../takeoff/sizes.ts';
+import {
+  type Leader,
+  type SizedRun,
+  sizeLabels,
+  sizeOf,
+  sizeRuns,
+} from '../takeoff/sizes.ts';
 import {
   at,
   list,
@@ -141,10 +148,12 @@ function runsOf(
     { apart: (line, piece) => sizeOf(line) !== null && sizeOf(piece) !== null },
   );
   const labels = sizeLabels(lines.lines);
-  const sized = sizeRuns(found, labels, reach);
+  const sized = sizeRuns(found, labels, reach, {
+    leaders: leadersOf(d, owners, all),
+  });
   const asked = (run: { group: string }) => !run.group.startsWith(RIVAL);
-  const elsewhere = sized.placement.onRun.filter(
-    (i) => !asked(found[i] as Run),
+  const elsewhere = sized.placement.onRun.filter((on) =>
+    on.every((i) => !asked(found[i] as Run)),
   ).length;
   const runs = sized.runs
     .filter(asked)
@@ -156,6 +165,29 @@ function runsOf(
   };
   return { runs, placement, hidden, elevation, joined: joinedNote(lines) };
 }
+
+/** LEADER entities, their vertices in world coordinates. */
+function leadersOf(
+  d: Drawing,
+  owners: readonly string[],
+  all: boolean,
+): Leader[] {
+  const out: Leader[] = [];
+  for (const item of walk(d, owners)) {
+    const e = item.e;
+    if (e.kind !== 'LEADER' || !e.pts || (item.hidden && !all)) continue;
+    out.push({
+      layer: item.layer,
+      insert: item.insert,
+      pts: e.pts.map((p) => apply(item.m, [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0])),
+    });
+  }
+  return out;
+}
+
+/** How a run's size was found, as printed. */
+const basisOf = (basis: SizedRun['basis']) =>
+  basis === 'leader' ? 'label (leader)' : basis;
 
 /** A note when texts were joined into lines, or null. */
 function joinedNote(lines: Lines): string | null {
@@ -220,8 +252,10 @@ export async function measure(input: CommandInput): Promise<string> {
         size,
         length: 0,
         runs: 0,
-        basis: run.basis === 'label' ? 'label' : 'none',
+        basis: run.size ? basisOf(run.basis) : 'none',
       };
+      // A size read both beside and through a leader shows as label.
+      if (run.basis === 'label') row.basis = 'label';
       row.length += run.length;
       row.runs++;
       rows.set(key, row);
@@ -231,11 +265,11 @@ export async function measure(input: CommandInput): Promise<string> {
       .sort(
         (a, b) =>
           a.group.localeCompare(b.group) ||
-          (a.basis === b.basis
+          ((a.basis === 'none') === (b.basis === 'none')
             ? b.length - a.length
-            : a.basis === 'label'
-              ? -1
-              : 1),
+            : a.basis === 'none'
+              ? 1
+              : -1),
       );
     const shown = full ? out : out.slice(0, limit);
     const geometry = { length_mode, ...elevationFields(r.elevation) };
@@ -253,7 +287,7 @@ export async function measure(input: CommandInput): Promise<string> {
         lengths: unitNote,
         ...geometry,
         reach: `${reach} text heights`,
-        labels: `${r.placement.placed} sized these runs, ${r.placement.shared.length} sat as close to runs of two layers and sized neither, ${r.placement.elsewhere} belong to runs of other layers, ${r.placement.missed.length} with no run in reach`,
+        labels: `${r.placement.placed} sized these runs (${r.placement.byLeader} through a leader line), ${r.placement.shared.length} sat as close to runs of two layers and sized neither, ${r.placement.elsewhere} belong to runs of other layers, ${r.placement.missed.length} with no run in reach`,
         ...(r.joined ? { joined: r.joined } : {}),
         ...(r.hidden.entities
           ? {
@@ -266,7 +300,7 @@ export async function measure(input: CommandInput): Promise<string> {
       columns: ['group', 'size', 'length', 'runs', 'basis'],
       help: [
         'Run `cad-axi runs <file> --layer <layer>` for each run with its ends and label',
-        'Unsized runs carry no label within reach; read them on the drawing, never guess',
+        'Unsized runs carry no label within reach or by a leader line; read them on the drawing, never guess',
       ],
       full,
       narrower: '--group, --layer or --limit',
@@ -412,6 +446,7 @@ export async function runs(input: CommandInput): Promise<string> {
           in_blocks: metres(run.inBlocks * factor),
           labels: run.labels.join(' | ') || null,
           label_parts: run.parts.join(',') || null,
+          basis: basisOf(run.basis),
         }
       : {}),
   }));
@@ -427,7 +462,7 @@ export async function runs(input: CommandInput): Promise<string> {
       group: run.group,
       length_m: metres(run.length * factor),
       size: run.size,
-      basis: run.basis,
+      basis: basisOf(run.basis),
       labels: run.labels,
       label_parts: run.parts,
       ends: run.ends,
@@ -465,6 +500,7 @@ export async function runs(input: CommandInput): Promise<string> {
           'in_blocks',
           'labels',
           'label_parts',
+          'basis',
         ]
       : ['run', 'group', 'length', 'size', 'ends'],
     help: kept.length

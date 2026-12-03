@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { joinLines, type LinePiece } from '../../src/model/lines.ts';
-import { sizeLabels } from '../../src/takeoff/sizes.ts';
+import {
+  centreLineOf,
+  onLabelLayer,
+  sizeLabels,
+} from '../../src/takeoff/sizes.ts';
 
 let next = 1;
 const piece = (
@@ -135,5 +139,25 @@ describe('label lines', () => {
     assert.equal(labels[0]?.parts.length, 6);
     // The middle of the joined line, not of its first piece.
     assert.ok((labels[0]?.x ?? 0) > 1800);
+  });
+});
+
+describe('label and pipe layers', () => {
+  it('knows a centre-line layer by the layer it is named after', () => {
+    assert.ok(centreLineOf('WET-CNTR', 'WET'));
+    assert.ok(centreLineOf('WET', 'WET_CL'));
+    assert.ok(centreLineOf('WET-AXIS', 'WET'));
+    assert.ok(!centreLineOf('WET-CNTR', 'DRY'));
+    assert.ok(!centreLineOf('WET-VENT', 'WET'));
+    assert.ok(!centreLineOf('WET', 'WET'));
+  });
+
+  it('takes a leader from the tag layer or one named after it', () => {
+    assert.ok(onLabelLayer('WET-TAGS', 'WET-TAGS'));
+    assert.ok(onLabelLayer('WET-TAGS', 'A-WET-TAGS-LEADER'));
+    assert.ok(!onLabelLayer('WET-TAGS', 'WET'));
+    // A centre-line layer is a pipe layer even when it holds the name.
+    assert.ok(!onLabelLayer('WET', 'WET-CNTR'));
+    assert.ok(!onLabelLayer(null, 'WET'));
   });
 });

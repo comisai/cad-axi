@@ -121,3 +121,149 @@ it('pieces too far apart, or turned another way, stay apart', async () => {
     ['75', 'Ø', 'Ø 110', 'Ø 160'],
   );
 });
+
+const LEADER_LAYERS = [
+  ...LAYERS,
+  { name: 'WET-TAGS-LEADER', color: 2 },
+  { name: 'DETAIL', color: 8 },
+  { name: 'DUCT', color: 4 },
+  { name: 'DUCT-CNTR', color: 5 },
+];
+
+const line = (
+  layer: string,
+  from: [number, number],
+  to: [number, number],
+): Ent => ({ kind: 'LINE', layer, from, to });
+
+/** Two parallel pipes 2000 apart and a tag 3000 above the upper one. */
+const twoPipes: Ent[] = [
+  line('WET-AXIS', [0, 0], [10000, 0]),
+  line('WET-AXIS', [0, 2000], [10000, 2000]),
+  tag(1000, 'Ø', 5000),
+  tag(1200, '110', 5000),
+];
+
+/** Length by size on one layer, as [size, metres, basis]. */
+async function sizes(model: Ent[], layer = 'WET-AXIS') {
+  const run = fixture({ units: 4, layers: LEADER_LAYERS, model });
+  const doc = await run('measure', '--by', 'size', '--layer', layer);
+  return {
+    doc,
+    rows: rowsOf(doc, 'sizes').map((r) => [r.size, r.length, r.basis]),
+  };
+}
+
+it('a leader sizes the run at its far end, not the runs it crosses', async () => {
+  const bare = await sizes(twoPipes);
+  assert.deepEqual(bare.rows, [['unsized', 20, 'none']]);
+
+  // From the tag's corner, across the upper pipe, down to the lower one.
+  const model = [...twoPipes, line('WET-TAGS', [1000, 5000], [3000, 0])];
+  const led = await sizes(model);
+  assert.deepEqual(led.rows, [
+    ['Ø110', 10, 'label (leader)'],
+    ['unsized', 10, 'none'],
+  ]);
+  assert.match(
+    String(led.doc.labels),
+    /^1 sized these runs \(1 through a leader line\)/,
+  );
+  const run = fixture({ units: 4, layers: LEADER_LAYERS, model });
+  const runs = await run('runs', '--layer', 'WET-AXIS', '--full');
+  assert.deepEqual(
+    rowsOf(runs, 'runs').map((r) => [r.size, r.basis, String(r.ends)]),
+    [
+      ['Ø110', 'label (leader)', '0,0 to 10000,0'],
+      [null, 'none', '0,2000 to 10000,2000'],
+    ],
+  );
+});
+
+it('reads a bent polyline or a LEADER, on a layer named after the tag layer', async () => {
+  for (const leader of [
+    {
+      kind: 'LWPOLYLINE',
+      layer: 'WET-TAGS-LEADER',
+      // An underline under the tag, then down to the pipe.
+      pts: [
+        [1700, 4750],
+        [1000, 4750],
+        [3000, 0],
+      ],
+    },
+    {
+      kind: 'LEADER',
+      layer: 'WET-TAGS-LEADER',
+      pts: [
+        [3000, 0],
+        [1000, 4750],
+        [1700, 4750],
+      ],
+    },
+    {
+      kind: 'LEADER',
+      layer: 'WET-TAGS',
+      pts: [
+        [3000, 100],
+        [1000, 4900],
+      ],
+    },
+  ] satisfies Ent[]) {
+    const { rows } = await sizes([...twoPipes, leader]);
+    assert.deepEqual(rows[0], ['Ø110', 10, 'label (leader)'], leader.kind);
+  }
+  // A line on another layer is not a leader.
+  const other = await sizes([
+    ...twoPipes,
+    line('DETAIL', [1000, 5000], [3000, 0]),
+  ]);
+  assert.deepEqual(other.rows, [['unsized', 20, 'none']]);
+});
+
+it('a leader whose tip is on runs of two layers sizes neither', async () => {
+  const leader = line('WET-TAGS', [1000, 5000], [3000, 0]);
+  const crossed = await sizes([
+    ...twoPipes,
+    leader,
+    line('DETAIL', [3000, -1000], [3000, 1000]),
+  ]);
+  assert.deepEqual(crossed.rows, [['unsized', 20, 'none']]);
+  assert.match(String(crossed.doc.labels), /1 sat as close to runs of two/);
+  // A line only near the tip does not compete with the run under it.
+  const near = await sizes([
+    ...twoPipes,
+    leader,
+    line('DETAIL', [3100, -1000], [3100, 1000]),
+  ]);
+  assert.deepEqual(near.rows[0], ['Ø110', 10, 'label (leader)']);
+});
+
+it('a pipe drawn as two edges and a centre line is one pipe', async () => {
+  const model: Ent[] = [
+    line('DUCT', [0, 55], [10000, 55]),
+    line('DUCT', [0, -55], [10000, -55]),
+    line('DUCT-CNTR', [0, 0], [10000, 0]),
+    // A joint line across the pipe, on the edge layer.
+    line('DUCT', [3000, -55], [3000, 55]),
+    tag(1000, 'Ø', 3000),
+    tag(1200, '110', 3000),
+    line('WET-TAGS', [1000, 3000], [3000, 0]),
+  ];
+  const centre = await sizes(model, 'DUCT-CNTR');
+  assert.deepEqual(centre.rows, [['Ø110', 10, 'label (leader)']]);
+  // Beside the pipe, without a leader, the centre line is sized too.
+  const beside = await sizes(
+    [...model.slice(0, 3), tag(1000, 'Ø110', 400)],
+    'DUCT-CNTR',
+  );
+  assert.deepEqual(beside.rows, [['Ø110', 10, 'label']]);
+});
+
+it('a pipe on the tag layer that ends at its label is still a pipe', async () => {
+  const { rows } = await sizes(
+    [line('WET-TAGS', [900, 100], [10000, 100]), tag(1000, 'Ø110', 400)],
+    'WET-TAGS',
+  );
+  assert.deepEqual(rows, [['Ø110', 9.1, 'label']]);
+});
