@@ -113,6 +113,23 @@ with `ops.json`, naming the handle `query` printed:
 
 An edit is refused with `would_lose` when the drawing holds anything the writer is not verified to keep; then use the overlay. Every written drawing is a draft: open it in your CAD program and run AUDIT before relying on it.
 
+## Change a layer's colour, linetype or state
+
+```sh
+cad-axi edit plan.dwg --ops layer.json --out plan-layer.dwg
+cad-axi layers plan-layer.dwg --full
+```
+
+with `layer.json`, naming a layer `layers` printed:
+
+```json
+{ "ops": [
+  { "op": "set_layer_props", "name": "SAN", "color": 1, "on": true }
+] }
+```
+
+`set_layer_props` changes the layer itself: its colour (1 to 255), its linetype (one the drawing defines) or whether it is on. Give at least one of them. No entity changes; those drawn in the layer's colour show the new one. `set_layer` is different: it moves one entity to another layer. An unknown layer name is refused with `unknown_layer`.
+
 ## Another version or format
 
 ```sh

@@ -208,6 +208,8 @@ export interface EditCheck {
   added: number;
   /** Default objects a DXF copy leaves out, which CAD programs make again. */
   defaults_left_out?: number;
+  /** Layers whose colour, linetype or state set_layer_props changed. */
+  layers_changed?: number;
 }
 
 /** An entity's place: its start, centre or insert point. */
@@ -338,17 +340,34 @@ export function verifyEdit(
     if (dxf ? own(got) < own(o) : count < o.count) problems.census++;
     else if (count < o.count) leftOut += o.count - count;
   }
+  // Every layer keeps its colour, linetype and state, unless set_layer_props
+  // named it: then it has exactly the values asked for.
   const layers = new Map(out.layers.map((l) => [l.name, l]));
+  const props = new Map(
+    ops.filter((o) => o.op === 'set_layer_props').map((o) => [o.name, o]),
+  );
+  let layersChanged = 0;
   for (const l of source.layers) {
     const got = layers.get(l.name);
-    if (
-      !got ||
-      got.color !== l.color ||
-      got.frozen !== l.frozen ||
-      got.on !== l.on ||
-      got.locked !== l.locked
-    )
+    const op = props.get(l.name);
+    if (!got) {
       problems.census++;
+      continue;
+    }
+    const want = {
+      color: op?.color ?? l.color,
+      linetype: op?.linetype ?? l.linetype,
+      on: op?.on ?? l.on,
+    };
+    const same =
+      got.color === want.color &&
+      got.linetype.toLowerCase() === want.linetype.toLowerCase() &&
+      got.on === want.on &&
+      got.frozen === l.frozen &&
+      got.locked === l.locked;
+    if (same && op) layersChanged++;
+    else if (!same && op) problems.wrong++;
+    else if (!same) problems.census++;
   }
   for (const [name, b] of source.blocks) {
     const got = out.blocks.get(name);
@@ -366,5 +385,6 @@ export function verifyEdit(
     deleted,
     added: added.length,
     ...(leftOut ? { defaults_left_out: leftOut } : {}),
+    ...(props.size ? { layers_changed: layersChanged } : {}),
   };
 }

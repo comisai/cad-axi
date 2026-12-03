@@ -245,6 +245,69 @@ describe('the specification grammar', () => {
     );
   });
 
+  it('set_layer_props changes a layer the drawing holds, and nothing else', () => {
+    const targets = { kinds: new Map(), tags: new Map() };
+    const ops = checkOps(
+      {
+        ops: [
+          {
+            op: 'set_layer_props',
+            name: 'SAN',
+            color: 1,
+            linetype: 'Continuous',
+            on: false,
+          },
+          { op: 'add_layer', name: 'NEW' },
+          { op: 'set_layer_props', name: 'NEW', on: true },
+        ],
+      },
+      base(),
+      targets,
+    );
+    assert.deepEqual(ops[0], {
+      op: 'set_layer_props',
+      name: 'SAN',
+      color: 1,
+      linetype: 'Continuous',
+      on: false,
+    });
+    const bad = (...list: unknown[]) =>
+      code(() => checkOps({ ops: list }, base(), targets));
+    assert.equal(
+      bad({ op: 'set_layer_props', name: 'WET-AXIS', color: 1 }),
+      'unknown_layer:ops[0].name',
+    );
+    assert.equal(
+      bad({ op: 'set_layer_props', name: 'SAN' }),
+      'invalid_spec:ops[0]',
+    );
+    for (const color of [0, 256, 1.5, '1'])
+      assert.equal(
+        bad({ op: 'set_layer_props', name: 'SAN', color }),
+        'invalid_spec:ops[0].color',
+      );
+    for (const linetype of ['DASHED', 'ByLayer', 'ByBlock'])
+      assert.equal(
+        bad({ op: 'set_layer_props', name: 'SAN', linetype }),
+        'invalid_spec:ops[0].linetype',
+      );
+    assert.equal(
+      bad({ op: 'set_layer_props', name: 'SAN', on: 'no' }),
+      'invalid_spec:ops[0].on',
+    );
+    assert.equal(
+      bad({ op: 'set_layer_props', name: 'SAN', frozen: true }),
+      'invalid_spec:ops[0].frozen',
+    );
+    assert.equal(
+      bad(
+        { op: 'set_layer_props', name: 'SAN', color: 1 },
+        { op: 'set_layer_props', name: 'SAN', color: 2 },
+      ),
+      'invalid_spec:ops[1].name',
+    );
+  });
+
   it('knows which text a code page cannot carry', () => {
     assert.equal(
       outsideCodepage(['\u05e9\u05dc\u05d5\u05dd'], 'ANSI_1255'),
@@ -383,6 +446,56 @@ describe('the verify step', () => {
     ]);
     assert.equal(
       code(() => verifyEdit(src, notDone, ops, [])),
+      'verify_failed:',
+    );
+  });
+
+  it('a layer change: the named layer has the new values, every other layer is kept', () => {
+    const layer = (name: string, color: number, linetype = 'Continuous') => ({
+      name,
+      on: true,
+      frozen: false,
+      locked: false,
+      plot: true,
+      color,
+      linetype,
+      entities: 1,
+    });
+    const src = drawing([e({ h: 'A', layer: 'WET-AXIS' })]);
+    src.layers.push(layer('WET-AXIS', 3), layer('DRY', 5));
+    const ops = [{ op: 'set_layer_props', name: 'WET-AXIS', color: 1 }];
+    const out = (wet: number, dry: number, linetype = 'Continuous') => {
+      const d = drawing([e({ h: 'A', layer: 'WET-AXIS' })]);
+      d.layers.push(layer('WET-AXIS', wet), layer('DRY', dry, linetype));
+      return d;
+    };
+    assert.deepEqual(verifyEdit(src, out(1, 5), ops, []), {
+      kept: 1,
+      changed: 0,
+      deleted: 0,
+      added: 0,
+      layers_changed: 1,
+    });
+    // Not carried out.
+    assert.equal(
+      code(() => verifyEdit(src, out(3, 5), ops, [])),
+      'verify_failed:',
+    );
+    // Another layer changed too: its colour, or its linetype.
+    assert.equal(
+      code(() => verifyEdit(src, out(1, 6), ops, [])),
+      'verify_failed:',
+    );
+    assert.equal(
+      code(() => verifyEdit(src, out(1, 5, 'DASHED'), ops, [])),
+      'verify_failed:',
+    );
+    const off = [{ op: 'set_layer_props', name: 'WET-AXIS', on: false }];
+    const dark = out(3, 5);
+    (dark.layers[1] as { on: boolean }).on = false;
+    assert.equal(verifyEdit(src, dark, off, []).layers_changed, 1);
+    assert.equal(
+      code(() => verifyEdit(src, out(3, 5), off, [])),
       'verify_failed:',
     );
   });

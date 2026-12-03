@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `edit` takes a new operation, `set_layer_props`, that changes a layer's colour (1 to 255), linetype or on state: `{ "op": "set_layer_props", "name": "<layer>", "color": 1, "linetype": "<defined>", "on": false }`. It needs at least one of the three. An unknown layer name exits 1 with `code: unknown_layer`. The verify step checks that the layer has the new values, that every other layer is unchanged and that no entity changed; the result adds `layers_changed`. Every layer's linetype is now part of the edit census.
 - `convert` and `edit` to DXF no longer refuse a drawing for its three default materials (Global, ByLayer and ByBlock), which every drawing from AutoCAD 2007 on holds, so a DXF copy of a drawing `create` wrote now succeeds. Other materials still refuse a DXF copy with `would_lose`, now counted without the defaults. The copy's `warnings` say how many default objects the DXF left out; CAD programs make them again on open.
 
 ## 0.2.2

@@ -610,6 +610,77 @@ describe('edit', () => {
     assert.equal(existsSync(join(dir, 'old-edit.dwg')), false);
   });
 
+  for (const format of ['dwg', 'dxf'])
+    it(`changes a layer's colour, linetype and state, and no entity, as ${format.toUpperCase()}`, async () => {
+      const source = `wet-${format}.dwg`;
+      writeFileSync(
+        join(dir, 'wet.json'),
+        JSON.stringify({
+          linetypes: [{ name: 'DASHED', pattern: [5, -2] }],
+          layers: [
+            { name: 'WET-AXIS', color: 3 },
+            { name: 'DRY', color: 5 },
+          ],
+          entities: [
+            { kind: 'line', layer: 'WET-AXIS', from: [0, 0], to: [10, 0] },
+            { kind: 'line', layer: 'DRY', from: [0, 5], to: [10, 5] },
+          ],
+        }),
+      );
+      await ok('create', '--spec', 'wet.json', '--out', source);
+      const ops = `wet-${format}.json`;
+      writeFileSync(
+        join(dir, ops),
+        JSON.stringify({
+          ops: [
+            {
+              op: 'set_layer_props',
+              name: 'WET-AXIS',
+              color: 1,
+              linetype: 'DASHED',
+            },
+            { op: 'set_layer_props', name: 'DRY', on: false },
+          ],
+        }),
+      );
+      const out = `wet-red.${format}`;
+      const doc = await ok('edit', source, '--ops', ops, '--out', out);
+      assert.equal(doc.layers_changed, 2);
+      assert.equal(doc.entities_kept, 3);
+      assert.equal(doc.entities_changed, 0);
+      const layers = new Map(
+        rowsOf(await ok('layers', out, '--full'), 'layers').map((r) => [
+          r.name,
+          r,
+        ]),
+      );
+      assert.equal(layers.get('WET-AXIS')?.color, 1);
+      assert.equal(layers.get('WET-AXIS')?.linetype, 'DASHED');
+      assert.equal(layers.get('DRY')?.color, 5);
+      assert.match(String(layers.get('DRY')?.state), /off/);
+      const diff = await ok('diff', source, out);
+      assert.match(String(diff.summary), /^no differences/);
+    });
+
+  it('refuses a layer change for a layer the drawing does not hold', async () => {
+    writeFileSync(
+      join(dir, 'ghost.json'),
+      JSON.stringify({
+        ops: [{ op: 'set_layer_props', name: 'NO-SUCH-LAYER', color: 1 }],
+      }),
+    );
+    await fails(
+      'unknown_layer',
+      'edit',
+      'plan.dwg',
+      '--ops',
+      'ghost.json',
+      '--out',
+      'ghost.dwg',
+    );
+    assert.equal(existsSync(join(dir, 'ghost.dwg')), false);
+  });
+
   it('refuses handles the drawing does not hold, and handles inside blocks', async () => {
     writeFileSync(
       join(dir, 'bad.json'),

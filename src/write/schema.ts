@@ -88,6 +88,8 @@ export interface Op extends Partial<SpecEntity> {
   h?: string;
   by?: Xy;
   name?: string;
+  /** set_layer_props: whether the layer is on. */
+  on?: boolean;
 }
 
 /** A field failed validation: the message names the field, never its value. */
@@ -568,6 +570,7 @@ const OPS = [
   'move',
   'delete',
   'set_layer',
+  'set_layer_props',
   'add_layer',
   'add_line',
   'add_polyline',
@@ -592,6 +595,7 @@ export function checkOps(raw: unknown, base: Names, targets: Targets): Op[] {
   const list = arr(o.ops, 'ops.ops', LIMITS.ops);
   const names: Names = { ...base, layers: new Set(base.layers) };
   const touched = new Set<string>();
+  const changedLayers = new Set<string>();
   return list.map((v, i) => {
     const f = `ops[${i}]`;
     const x = obj(v, f);
@@ -671,6 +675,56 @@ export function checkOps(raw: unknown, base: Names, targets: Targets): Op[] {
           );
         touched.add(h);
         return { op, h, layer };
+      }
+      case 'set_layer_props': {
+        only(x, ['op', 'name', 'color', 'linetype', 'on'], f);
+        const name = checkName(x.name, `${f}.name`, 'layer name');
+        if (!names.layers.has(name))
+          throw new AxiError(
+            'unknown_layer',
+            `${f}.name names a layer the drawing does not hold. Take names from \`cad-axi layers\`.`,
+            { field: `${f}.name` },
+          );
+        if (changedLayers.has(name))
+          throw invalid(
+            `${f}.name`,
+            'names a layer an earlier set_layer_props already changed; put the changes in one operation.',
+          );
+        if (
+          x.color === undefined &&
+          x.linetype === undefined &&
+          x.on === undefined
+        )
+          throw invalid(f, 'needs at least one of color, linetype and on.');
+        const out: Op = { op, name };
+        if (x.color !== undefined) {
+          const c = num(x.color, `${f}.color`, 255);
+          if (!Number.isInteger(c) || c < 1)
+            throw invalid(
+              `${f}.color`,
+              'must be a colour number from 1 to 255.',
+            );
+          out.color = c;
+        }
+        if (x.linetype !== undefined) {
+          const lt = checkName(x.linetype, `${f}.linetype`, 'linetype name');
+          if (
+            !names.linetypes.has(lt) ||
+            ['bylayer', 'byblock'].includes(lt.toLowerCase())
+          )
+            throw invalid(
+              `${f}.linetype`,
+              'names a linetype the drawing does not define, or ByLayer or ByBlock, which a layer cannot take.',
+            );
+          out.linetype = lt;
+        }
+        if (x.on !== undefined) {
+          if (typeof x.on !== 'boolean')
+            throw invalid(`${f}.on`, 'must be true or false.');
+          out.on = x.on;
+        }
+        changedLayers.add(name);
+        return out;
       }
       case 'add_layer': {
         only(x, ['op', 'name', 'color', 'linetype'], f);

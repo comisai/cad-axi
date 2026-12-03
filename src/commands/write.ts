@@ -484,6 +484,9 @@ async function editLike(
         bytes,
         sha256,
         operations: checked.length,
+        ...(result.layers_changed !== undefined
+          ? { layers_changed: result.layers_changed }
+          : {}),
         entities_changed: result.changed,
         entities_deleted: result.deleted,
         entities_added: result.added,
