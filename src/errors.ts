@@ -15,6 +15,7 @@ export type ErrorCode =
   | 'unknown_layer'
   | 'unknown_block'
   | 'unknown_handle'
+  | 'no_overlap'
   | 'invalid_spec'
   | 'would_lose'
   | 'exists'

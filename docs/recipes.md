@@ -14,6 +14,16 @@ Read `declared_units` first. When it says `not stated`, compare a dimension's dr
 
 Read `xrefs` for each external reference's block name, filename and folder relative to the host drawing. A folder of `.` means the host folder. Read `availability` for a local reference: `present` or `missing`. Paths outside the drawing folder, symlinks and inaccessible paths report `unchecked`. Takeoffs use only the host geometry, even when a reference is present. Use `--full` for the complete list within the output limit.
 
+## Which views does the sheet hold?
+
+```sh
+cad-axi info plan.dwg --full
+```
+
+A sheet exported from a building model can hold every view placed on it side by side in model space: plans, sections and details. `model_views` counts the model boxes the layout viewports show. Read each viewport's `scale` and `view_box` in `unit_evidence.viewports`, and pass a plan's box to `--region` to measure that view alone. `overlaid_viewports` names viewports that print on the same place, such as a floor plan and a slab plan of one floor, with the model offset between them: most of their items are the same items, so never add the two views.
+
+Net two such views with `cad-axi overlap <file> --region <view A box> --region <view B box> --layer <pipe layer> --save b-only.json`. The shift comes from the viewports, from `--shift dx,dy`, or from a vote of equal pieces. Count view A whole and add only each row's `b_only`. `blocks` matches inserts by family when block names end in the element id and the view. A `no_overlap` refusal means the views share nothing at that shift, or two shifts fit almost as well: check the regions or give `--shift`.
+
 ## Which layers hold pipe, and how much?
 
 ```sh
