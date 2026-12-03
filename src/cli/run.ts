@@ -228,6 +228,32 @@ export const COMMANDS: readonly CommandSpec[] = [
     args: FILE,
     flags: {
       layer: LAYER_FLAG,
+      rooms: {
+        type: 'boolean',
+        summary:
+          'Rooms closed by wall lines: one row per room name, with the area of the face around it',
+      },
+      walls: {
+        type: 'string',
+        multiple: true,
+        value: '<layer>',
+        summary:
+          'With --rooms, a layer of wall lines; repeat for door sills and floor edges',
+      },
+      tags: {
+        type: 'string',
+        multiple: true,
+        value: '<layer>',
+        summary: 'With --rooms, a layer of room names; repeat for more',
+      },
+      match: {
+        ...MATCH,
+        summary: 'With --rooms, only room names that match, ignoring case',
+      },
+      region: {
+        ...REGION_FLAG,
+        summary: 'With --rooms, only walls and names in this box',
+      },
       space: SPACE_FLAG,
       units: UNITS_FLAG,
       all: ALL_FLAG,
@@ -237,7 +263,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       ...READ,
     },
     summary:
-      'World XY area of each closed polyline and circle, in square metres',
+      'World XY area of each closed polyline and circle, or with --rooms of each room closed by wall lines, in square metres',
     run: area,
   },
   {

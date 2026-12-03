@@ -13,11 +13,14 @@ import {
   spaceOf,
   str,
 } from './common.ts';
+import { roomFlags, rooms } from './rooms.ts';
 
 export async function area(input: CommandInput): Promise<string> {
   const { values } = input;
   const file = input.positionals[0];
   if (!file) throw usage('Missing <file>.');
+  const roomSelection = roomFlags(input);
+  if (roomSelection) return rooms(input, roomSelection);
   const limit = positiveInt(values, 'limit', 20);
   const { drawing } = await load(input, file, true);
   const units = unitsOf(drawing.header.insunits, str(values, 'units'));

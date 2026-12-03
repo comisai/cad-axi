@@ -53,6 +53,8 @@ cad-axi texts <file>                     the text on the drawing, decoded, with 
 cad-axi texts <file> --lines             texts written in pieces on one baseline, joined into lines
 cad-axi query <file>                     entities by type, layer, block, area or handle, and counts of named blocks
 cad-axi area <file>                      plan area in square metres for each closed polyline and circle
+cad-axi area <file> --rooms --walls W --tags T
+                                         the area of each named room closed by wall lines
 cad-axi measure <file>                   length by layer, linetype, colour, named group or pipe size
 cad-axi runs <file> --layer L            connected runs with the size labels beside them
 cad-axi overlap <file> --region A --region B
