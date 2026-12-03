@@ -58,7 +58,7 @@ cad-axi version                          the package, engine and ACadSharp versi
 
 `cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. A conflicting `--units` exits with a usage error. Takeoff lengths are printed in metres once the unit is known.
 
-`cad-axi info <file> --full` lists external drawing references with their filenames and folders relative to the host drawing where known. It reads the reference metadata from the host drawing. `cad-axi texts <file> --full` shows the raw text and identifies legacy Hebrew decoding.
+`cad-axi info <file> --full` lists external drawing references with their filenames and folders relative to the host drawing where known. The `availability` field in these rows and in `blocks --full` reports `present`, `missing` or `unchecked`. A present reference is a local file whose geometry is still outside the takeoff. `cad-axi texts <file> --full` shows the raw text and identifies legacy Hebrew decoding.
 
 Repeat `--block` and `--region` in one `cad-axi query` to extract inserts across several regions in one read. Add `--count` for a count per block and region, including zeros. `cad-axi query <file> --type INSERT --full` shows each matching insert with separate block and X/Y/Z scale fields. See the [recipes](docs/recipes.md) for examples.
 
