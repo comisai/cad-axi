@@ -56,7 +56,7 @@ function fileArg(input: CommandInput): string {
 }
 
 /** A case-insensitive pattern from --match, bounded so it cannot run away. */
-function matcher(input: CommandInput): RegExp | null {
+export function matcher(input: CommandInput): RegExp | null {
   const m = str(input.values, 'match');
   if (m === undefined) return null;
   if ([...m].length > 200) throw usage('--match is limited to 200 characters.');

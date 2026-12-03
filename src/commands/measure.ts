@@ -15,6 +15,7 @@ import {
   type Piece,
   piecesOf,
 } from '../takeoff/lengths.ts';
+import { findMarks, MARK_LIMIT_M, type MarkPair } from '../takeoff/marks.ts';
 import { findRuns, type Run } from '../takeoff/runs.ts';
 import {
   type Leader,
@@ -106,7 +107,81 @@ function measureFlags(input: CommandInput) {
   };
 }
 
+/** Pipe-end X marks among the pieces, unless --keep-marks keeps them. */
+function marksOf(
+  input: CommandInput,
+  pieces: readonly Piece[],
+  factor: number,
+) {
+  if (input.values['keep-marks'] === true)
+    return { pairs: [], pieces: new Set<Piece>() };
+  return findMarks(pieces, MARK_LIMIT_M / factor);
+}
+
+interface MarkTally {
+  pairs: MarkPair[];
+  length: number;
+}
+
+/** Pairs by the group they are counted in. */
+function tallyMarks(
+  pairs: readonly MarkPair[],
+  keysOf: (pair: MarkPair) => string[],
+): Map<string, MarkTally> {
+  const out = new Map<string, MarkTally>();
+  for (const pair of pairs)
+    for (const key of keysOf(pair)) {
+      const t = out.get(key) ?? { pairs: [], length: 0 };
+      t.pairs.push(pair);
+      t.length += pair.length;
+      out.set(key, t);
+    }
+  return out;
+}
+
+/**
+ * The head fields and help line for marks left out: `marks` names each
+ * group unless one group was asked for; `mark_pairs` with --full lists
+ * the handles of each pair.
+ */
+function marksHead(
+  tally: Map<string, MarkTally>,
+  factor: number,
+  oneGroup: boolean,
+  full: boolean,
+) {
+  if (!tally.size) return { head: {}, saved: {}, help: [] };
+  const count = (t: MarkTally) =>
+    `${t.pairs.length} crossing ${t.pairs.length === 1 ? 'pair' : 'pairs'} (${metres(t.length * factor)} m)`;
+  const entries = [...tally].sort((a, b) => a[0].localeCompare(b[0]));
+  const text =
+    oneGroup && entries.length === 1
+      ? `${count(entries[0]?.[1] as MarkTally)} left out`
+      : `${entries.map(([g, t]) => `${g} ${count(t)}`).join(', ')} left out`;
+  const rows = entries.flatMap(([group, t]) =>
+    t.pairs.map((p) => ({
+      group,
+      length: metres(p.length * factor),
+      handles: p.pieces.map((x) => x.item.e.h).join(' '),
+    })),
+  );
+  return {
+    head: { marks: text, ...(full ? { mark_pairs: rows } : {}) },
+    saved: {
+      marks: rows.map((r) => ({
+        group: r.group,
+        length_m: r.length,
+        handles: r.handles.split(' '),
+      })),
+    },
+    help: [
+      'marks are X marks at pipe ends: two equal lines under 0.5 m crossing at their midpoints. They are not pipe; --full lists them, --keep-marks keeps them',
+    ],
+  };
+}
+
 function runsOf(
+  input: CommandInput,
   d: Drawing,
   owners: readonly string[],
   groups: Group[],
@@ -116,16 +191,27 @@ function runsOf(
     gap: number;
     reach: number;
     region: Box | null;
+    factor: number;
   },
 ) {
-  const { all, spatial, gap, reach, region } = options;
+  const { all, spatial, gap, reach, region, factor } = options;
   const layerSet = new Set(groups.flatMap((g) => [...g.layers]));
-  const { pieces, hidden, elevation } = piecesOf(d, owners, region, {
+  const read = piecesOf(d, owners, region, {
     all,
     layers: layerSet,
     spatial,
     includeOtherLayers: true,
   });
+  const { hidden, elevation } = read;
+  const marks = marksOf(
+    input,
+    read.pieces.filter((p) => layerSet.has(p.item.layer)),
+    factor,
+  );
+  const pieces = read.pieces.filter((p) => !marks.pieces.has(p));
+  const markTally = tallyMarks(marks.pairs, (pair) =>
+    groups.filter((g) => g.layers.has(pair.layer)).map((g) => g.name),
+  );
   const byLayer = new Map<string, Piece[]>();
   for (const piece of pieces) {
     if (piece.length <= 0) continue;
@@ -166,7 +252,19 @@ function runsOf(
     placed: sized.placement.placed - elsewhere,
     elsewhere,
   };
-  return { runs, placement, hidden, elevation, joined: joinedNote(lines) };
+  return {
+    runs,
+    placement,
+    hidden,
+    elevation,
+    joined: joinedNote(lines),
+    marks: marksHead(
+      markTally,
+      factor,
+      groups.length === 1,
+      input.values.full === true,
+    ),
+  };
 }
 
 /** LEADER entities, their vertices in world coordinates. */
@@ -228,12 +326,13 @@ export async function measure(input: CommandInput): Promise<string> {
   const length_mode = lengthMode(spatial);
 
   if (by === 'size') {
-    const r = runsOf(d, owners, groups, {
+    const r = runsOf(input, d, owners, groups, {
       all,
       spatial,
       gap: flags.gap || 0.01 / factor,
       reach,
       region,
+      factor,
     });
     const rows = new Map<
       string,
@@ -279,6 +378,7 @@ export async function measure(input: CommandInput): Promise<string> {
     const saved = save(input.io, str(input.values, 'save'), {
       ...geometry,
       sizes: out,
+      ...r.marks.saved,
     });
     return listOutput({
       key: 'sizes',
@@ -292,6 +392,7 @@ export async function measure(input: CommandInput): Promise<string> {
         reach: `${reach} text heights`,
         labels: `${r.placement.placed} sized these runs (${r.placement.byLeader} through a leader line), ${r.placement.shared.length} sat as close to runs of two layers and sized neither, ${r.placement.elsewhere} belong to runs of other layers, ${r.placement.missed.length} with no run in reach`,
         ...(r.joined ? { joined: r.joined } : {}),
+        ...r.marks.head,
         ...(r.hidden.entities
           ? {
               left_out: `${metres(r.hidden.length * factor)} m on layers that are off or frozen; --all includes them`,
@@ -304,6 +405,7 @@ export async function measure(input: CommandInput): Promise<string> {
       help: [
         'Run `cad-axi runs <file> --layer <layer>` for each run with its ends and label',
         'Unsized runs carry no label within reach or by a leader line; read them on the drawing, never guess',
+        ...r.marks.help,
       ],
       full,
       narrower: '--group, --layer or --limit',
@@ -313,11 +415,14 @@ export async function measure(input: CommandInput): Promise<string> {
   const layerSet = groups.length
     ? new Set(groups.flatMap((g) => [...g.layers]))
     : undefined;
-  const { pieces, hidden, elevation } = piecesOf(d, owners, region, {
+  const read = piecesOf(d, owners, region, {
     all,
     spatial,
     ...(layerSet ? { layers: layerSet } : {}),
   });
+  const { hidden, elevation } = read;
+  const marks = marksOf(input, read.pieces, factor);
+  const pieces = read.pieces.filter((p) => !marks.pieces.has(p));
   // With --layer or --group, --by color or linetype splits each of them.
   const split = (p: Piece): string | null => {
     if (by === 'linetype') return p.item.linetype;
@@ -386,11 +491,18 @@ export async function measure(input: CommandInput): Promise<string> {
   const total = metres(
     [...rows.values()].reduce((s, r) => s + r.length, 0) * factor,
   );
+  const markNote = marksHead(
+    tallyMarks(marks.pairs, (pair) => keyOf(pair.pieces[0])),
+    factor,
+    groups.length === 1 && !splitGroups.size,
+    full,
+  );
   const shown = full ? out : out.slice(0, limit);
   const geometry = { length_mode, ...elevationFields(elevation) };
   const saved = save(input.io, str(input.values, 'save'), {
     ...geometry,
     groups: out,
+    ...markNote.saved,
   });
   return listOutput({
     key: 'groups',
@@ -402,6 +514,7 @@ export async function measure(input: CommandInput): Promise<string> {
       lengths: unitNote,
       ...geometry,
       ...(region ? { region: str(input.values, 'region') } : {}),
+      ...markNote.head,
       ...(hidden.entities
         ? {
             left_out: `${metres(hidden.length * factor)} m in ${hidden.entities} entities on layers that are off or frozen; --all includes them`,
@@ -415,6 +528,7 @@ export async function measure(input: CommandInput): Promise<string> {
       ? [
           'in_blocks is the part drawn inside block inserts, such as fittings; it is included in length',
           'Run `cad-axi measure <file> --by size --layer <layer>` for length by pipe size',
+          ...markNote.help,
         ]
       : [
           'Run `cad-axi info <file>` for what the drawing holds',
@@ -438,7 +552,14 @@ export async function runs(input: CommandInput): Promise<string> {
   const spatial = input.values['3d'] === true;
   const { region, limit, reach } = flags;
   const gap = flags.gap || 0.01 / factor;
-  const r = runsOf(d, owners, groups, { all, spatial, gap, reach, region });
+  const r = runsOf(input, d, owners, groups, {
+    all,
+    spatial,
+    gap,
+    reach,
+    region,
+    factor,
+  });
   const kept = r.runs
     .filter((x) => x.length >= min)
     .sort((a, b) => b.length - a.length);
@@ -480,6 +601,7 @@ export async function runs(input: CommandInput): Promise<string> {
       ends: run.ends,
       handles: run.pieces.map((p) => p.item.e.h),
     })),
+    ...r.marks.saved,
   });
   return listOutput({
     key: 'runs',
@@ -493,6 +615,7 @@ export async function runs(input: CommandInput): Promise<string> {
       gap: `${round(gap, 6)} drawing units`,
       reach: `${reach} text heights`,
       ...(r.joined ? { joined: r.joined } : {}),
+      ...r.marks.head,
       ...(r.hidden.entities
         ? {
             left_out: `${r.hidden.entities} entities on layers that are off or frozen; --all includes them`,
@@ -519,6 +642,7 @@ export async function runs(input: CommandInput): Promise<string> {
       ? [
           'Run `cad-axi measure <file> --by size --layer <layer>` for the totals by size',
           'Run `cad-axi render <file> --out runs.svg --layer <layer>` to look at them',
+          ...r.marks.help,
         ]
       : ['Run `cad-axi layers <file>` for the layers that hold lines'],
     full,

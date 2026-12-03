@@ -71,6 +71,11 @@ const AS: FlagSpec = {
 const SOURCE = { 'max-bytes': MAX_BYTES_FLAG };
 /** A command that only reads may reuse a kept read of its file. */
 const READ = { ...SOURCE, 'no-cache': NO_CACHE_FLAG };
+const KEEP_MARKS: FlagSpec = {
+  type: 'boolean',
+  summary:
+    'Count X marks at pipe ends as pipe: two equal lines under 0.5 m crossing at their midpoints, left out by default',
+};
 const THREE_D: FlagSpec = {
   type: 'boolean',
   summary: 'Measure 3D length in XYZ. The default is plan length in XY.',
@@ -223,6 +228,32 @@ export const COMMANDS: readonly CommandSpec[] = [
     args: FILE,
     flags: {
       layer: LAYER_FLAG,
+      rooms: {
+        type: 'boolean',
+        summary:
+          'Rooms closed by wall lines: one row per room name, with the area of the face around it',
+      },
+      walls: {
+        type: 'string',
+        multiple: true,
+        value: '<layer>',
+        summary:
+          'With --rooms, a layer of wall lines; repeat for door sills and floor edges',
+      },
+      tags: {
+        type: 'string',
+        multiple: true,
+        value: '<layer>',
+        summary: 'With --rooms, a layer of room names; repeat for more',
+      },
+      match: {
+        ...MATCH,
+        summary: 'With --rooms, only room names that match, ignoring case',
+      },
+      region: {
+        ...REGION_FLAG,
+        summary: 'With --rooms, only walls and names in this box',
+      },
       space: SPACE_FLAG,
       units: UNITS_FLAG,
       all: ALL_FLAG,
@@ -232,7 +263,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       ...READ,
     },
     summary:
-      'World XY area of each closed polyline and circle, in square metres',
+      'World XY area of each closed polyline and circle, or with --rooms of each room closed by wall lines, in square metres',
     run: area,
   },
   {
@@ -252,6 +283,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       space: SPACE_FLAG,
       units: UNITS_FLAG,
       '3d': THREE_D,
+      'keep-marks': KEEP_MARKS,
       all: ALL_FLAG,
       limit: LIMIT_FLAG,
       full: FULL_FLAG,
@@ -279,6 +311,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       space: SPACE_FLAG,
       units: UNITS_FLAG,
       '3d': THREE_D,
+      'keep-marks': KEEP_MARKS,
       all: ALL_FLAG,
       limit: LIMIT_FLAG,
       full: FULL_FLAG,
