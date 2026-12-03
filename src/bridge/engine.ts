@@ -99,7 +99,8 @@ export interface RunOptions {
   /** Epoch milliseconds after which the engine is stopped. */
   deadline?: number | undefined;
   now: () => number;
-  onRecord?: (record: EngineRecord) => void;
+  /** Each record, with the line the engine printed it on. */
+  onRecord?: (record: EngineRecord, line: string) => void;
 }
 
 export interface EngineResult {
@@ -278,7 +279,7 @@ export function runEngine(
         return;
       }
       records.push(r);
-      options.onRecord?.(r);
+      options.onRecord?.(r, text);
     };
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');

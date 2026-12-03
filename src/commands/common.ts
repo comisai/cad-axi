@@ -10,7 +10,8 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
-import { runEngine } from '../bridge/engine.ts';
+import { type CacheState, ParseCache, readThrough } from '../bridge/cache.ts';
+import { enginePath, runEngine } from '../bridge/engine.ts';
 import type { CommandInput, Io, Values } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import {
@@ -45,6 +46,10 @@ export const MAX_BYTES_FLAG = {
   type: 'string',
   value: '<n>',
   summary: `Read files up to this many bytes, default ${MAX_BYTES}, at most ${MAX_BYTES_CAP}`,
+} as const;
+export const NO_CACHE_FLAG = {
+  type: 'boolean',
+  summary: 'Parse the file again: neither use nor keep a cached read',
 } as const;
 export const SPACE_FLAG = {
   type: 'string',
@@ -214,13 +219,19 @@ export function sniff(path: string): {
 
 export interface Loaded extends Opened {
   drawing: Drawing;
+  cache: CacheState;
 }
 
-/** Read a drawing through the engine, with optional geometry or unit evidence. */
+/**
+ * Read a drawing through the engine, with optional geometry or unit evidence.
+ * A kept read of the same file is reused; `fresh` is for a command that
+ * writes, which always parses the file it works from.
+ */
 export async function load(
   input: CommandInput,
   file: string,
   entities: boolean | 'units',
+  { fresh = false } = {},
 ): Promise<Loaded> {
   const maxBytes = positiveInt(
     input.values,
@@ -229,35 +240,58 @@ export async function load(
     MAX_BYTES_CAP,
   );
   const opened = checkFile(input.io, file, maxBytes);
-  const drawing = await readPath(input.io, opened.path, entities, maxBytes);
-  if (
-    entities === true &&
-    drawing.end.entities > 0 &&
-    drawing.entities.length === 0
-  )
+  const { drawing, cache } = await readPath(
+    input.io,
+    opened.path,
+    entities,
+    maxBytes,
+    !fresh && input.values['no-cache'] !== true,
+  );
+  if (entities === true && noEntities(drawing))
     throw new AxiError(
       'damaged',
       'The engine read no entities from a drawing that has some.',
     );
-  return { ...opened, drawing };
+  return { ...opened, drawing, cache };
 }
 
+const noEntities = (d: Drawing): boolean =>
+  d.end.entities > 0 && d.entities.length === 0;
+
+/** Parse a file, or reuse a kept read of it when `useCache` is set. */
 export async function readPath(
   io: Io,
   path: string,
   entities: boolean | 'units',
   maxBytes = MAX_BYTES,
-): Promise<Drawing> {
+  useCache = false,
+): Promise<{ drawing: Drawing; cache: CacheState }> {
   const drawing = emptyDrawing();
   const args = ['read', path, '--max-bytes', String(maxBytes)];
   if (entities === true) args.push('--entities');
   if (entities === 'units') args.push('--unit-evidence');
+  const deadline = deadlineOf(io);
+  const kept = useCache ? ParseCache.open(io.env) : null;
+  // A kept read answers only a command that could still have parsed the file.
+  if (kept && deadline !== undefined && deadline <= io.now().getTime())
+    throw new AxiError('timed_out', 'The command reached its deadline.');
+  // Another build of the engine is another reading.
+  const engine = kept ? statSync(enginePath()) : null;
   try {
-    await runEngine(args, {
-      deadline: deadlineOf(io),
-      now: () => io.now().getTime(),
+    const cache = await readThrough({
+      cache: kept,
+      file: path,
+      read: [engine?.size ?? 0, engine?.mtimeMs ?? 0, ...args.slice(2)],
+      run: (onRecord) =>
+        runEngine(args, {
+          deadline,
+          now: () => io.now().getTime(),
+          onRecord,
+        }),
       onRecord: (r) => reduce(drawing, r),
+      keep: () => !(entities === true && noEntities(drawing)),
     });
+    return { drawing, cache };
   } catch (error) {
     // A file named as a drawing that does not start like one is a broken
     // copy of a drawing, not some other kind of file.
@@ -269,7 +303,6 @@ export async function readPath(
       );
     throw error;
   }
-  return drawing;
 }
 
 /**

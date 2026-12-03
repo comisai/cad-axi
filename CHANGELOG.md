@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A drawing already read is not parsed again. After a successful read the engine's records are kept in a private cache (`$XDG_CACHE_HOME/cad-axi` or `~/.cache/cad-axi`, folder 0700, entries 0600, at most 512 MB, least recently used dropped first), and the next reading command on the same file replays them and prints the same output. On an invented 10 MB DWG with 330,000 entities, a kept read took `info` from 5.0 s to 0.1 s, `blocks` from 6.7 s to 1.1 s and `layers` from 9.5 s to 2.6 s. A first read costs about what it did before.
+- An entry belongs to one file path, size, modification time and SHA-256, one engine build and one way of reading (`info` reads less than `layers` does, so each parses once), so a changed file is read again. A failed read is never kept, and a damaged entry is read as missing.
+- `info` adds `cache`: `hit`, `miss` or `off`. Reading commands take `--no-cache`, and `CAD_AXI_CACHE` names another folder or is `off`. `create`, `edit` and `convert` always parse the files they work from and check.
 - Size labels that a program wrote in pieces on one baseline, such as `Ø`, `160`, `-`, `1.0` and `%`, are joined into one line before `measure --by size` and `runs` read their size. Pieces join when they share layer, block, rotation and height, lie within 0.6 text heights of the baseline and sit at most 2.5 text heights apart along it. Repeated texts at the same point count once. Two pieces that each state a size stay two labels. The result head says how many pieces were joined, in `joined`.
 - `texts --lines` prints one row per joined line, with `text`, `at`, `height`, `parts` and the `handles` of its pieces, in visual order. `--match` then searches the joined text. Without `--lines`, `texts` is unchanged.
 - `runs --full` adds `label_parts`, and `runs --save` adds `label_parts`: the handles of the texts each run's labels were joined from.

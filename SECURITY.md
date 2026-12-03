@@ -18,7 +18,8 @@ Include what the problem is and what an attacker could do with it, the commit or
 
 **In scope:**
 - A file that makes the tool or its engine hang, crash, run out of memory, or run past `COMIS_DEADLINE` without stopping.
-- A file that makes the tool read or write any path other than the files named, `--out` and `--save`.
+- A file that makes the tool read or write any path other than the files named, `--out`, `--save` and its own cache folder.
+- A cache entry that another user can read or write, or that is used for a file or an engine other than the one it was made from.
 - Any network connection, or any attempt to open an external reference, image, OLE object, data link or network path named in a file.
 - A written file that gains an external reference, image, OLE object, field, data link or path that was not asked for.
 - An edit that reports success but loses or changes entities it was not asked to change.
