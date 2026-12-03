@@ -84,8 +84,9 @@ function fileArg(input: CommandInput): string {
 
 function measureFlags(input: CommandInput) {
   const units = str(input.values, 'units');
+  if (units !== undefined) unitsOf(0, units); // Validate before opening the file.
   return {
-    units: units === undefined ? undefined : unitsOf(0, units),
+    units,
     region: regionOf(input.values),
     limit: positiveInt(input.values, 'limit', 20),
     // The default gap is 10 mm, converted to drawing units after reading them.
@@ -169,7 +170,7 @@ export async function measure(input: CommandInput): Promise<string> {
   const flags = measureFlags(input);
   const groupSelection = groupFlags(input, by === 'size');
   const { drawing: d } = await load(input, fileArg(input), true);
-  const units = flags.units ?? unitsOf(d.header.insunits, undefined);
+  const units = unitsOf(d.header.insunits, flags.units);
   const factor = needMetres(units);
   const { owners, name: space } = spaceOf(d, input.values);
   const { region, limit, reach } = flags;
@@ -371,7 +372,7 @@ export async function runs(input: CommandInput): Promise<string> {
   const groupSelection = groupFlags(input, true);
   const min = positiveNumber(input.values, 'min', 0, 1e9);
   const { drawing: d } = await load(input, fileArg(input), true);
-  const units = flags.units ?? unitsOf(d.header.insunits, undefined);
+  const units = unitsOf(d.header.insunits, flags.units);
   const factor = needMetres(units);
   const { owners, name: space } = spaceOf(d, input.values);
   const groups = groupsOf(d, groupSelection);

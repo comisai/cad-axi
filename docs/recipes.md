@@ -12,7 +12,7 @@ Read `declared_units` first. When it says `not stated`, compare a dimension's dr
 
 `cad-axi query <file> --space all --type DIMENSION --type VIEWPORT --type INSERT` shows the underlying entities and handles. INSERT rows show the block name and X, Y and Z scale in `detail`. Use `--full` for separate fields or `--save` for each scale as an array of three numbers. Read `vertical_products` and `opaque` to check whether the owner needs to send an "Export to AutoCAD" copy for objects the tool cannot read.
 
-Read `xrefs` for each external reference's block name, filename and folder relative to the host drawing. A folder of `.` means the host folder. Use `--full` for the complete list within the output limit.
+Read `xrefs` for each external reference's block name, filename and folder relative to the host drawing. A folder of `.` means the host folder. Read `availability` for a local reference: `present` or `missing`. Paths outside the drawing folder, symlinks and inaccessible paths report `unchecked`. Takeoffs use only the host geometry, even when a reference is present. Use `--full` for the complete list within the output limit.
 
 ## Which layers hold pipe, and how much?
 
@@ -118,3 +118,11 @@ An edit is refused with `would_lose` when the drawing holds anything the writer 
 ```sh
 cad-axi convert plan.dwg --out plan-2013.dwg --as 2013
 ```
+
+If a DWG returns `encrypted`, ask for a copy saved without password protection. This verdict uses the security flags in the R2004 and later DWG header.
+
+## Room areas and vertices
+
+Use `cad-axi query plan.dwg --handle <h> --full` to inspect the endpoints of a line or the ordered vertices of a polyline. Use `--save vertices.json` to export all matching rows. Coordinates are world XYZ in drawing units. A 2D polyline also reports its normal, closure flag and the signed bulge from each vertex to the next in its stored plane.
+
+For room outlines, run `cad-axi area plan.dwg --layer ROOMS --save rooms.json`. Each row gives the world XY area in square metres for one closed polyline or circle. Curved polyline edges use their signed bulges. Each block placement contributes a separate row with its top-level insert handle. The default uses visible model-space layers. Use `--space` for a layout or `--all` to include off and frozen layers. Open boundaries are skipped. Use simple outlines for room takeoffs: crossing edges count algebraically, and holes or overlapping outlines are reported separately.

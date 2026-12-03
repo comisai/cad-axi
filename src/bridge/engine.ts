@@ -125,6 +125,8 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   not_found: 'No file at that path.',
   not_cad:
     'The file is not a DWG or DXF drawing. cad-axi reads DWG files from AutoCAD R14 to 2018 and later, and DXF files; for a drawing plotted to PDF use drawing-axi.',
+  encrypted:
+    'The drawing declares encrypted data or properties. Ask for a copy saved without password protection.',
   damaged:
     'The drawing could not be read: it is damaged or uses a structure the engine does not handle. Ask for a copy saved again from the CAD program, or run AUDIT and RECOVER there.',
   unsupported:
@@ -145,6 +147,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
 const ENGINE_CODES = new Set<ErrorCode>([
   'not_found',
   'not_cad',
+  'encrypted',
   'damaged',
   'unsupported',
   'too_large',

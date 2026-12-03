@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { it } from 'node:test';
 import { type Ent, writeDxf } from '../fixtures/dxf.ts';
@@ -205,6 +205,9 @@ it('lists reference filenames and host-relative folders from DXF and DWG', async
       ],
     }),
   );
+  mkdirSync(join(dir, 'upper'));
+  writeFileSync(join(dir, 'upper', 'base.dwg'), 'presence only');
+  symlinkSync(join(dir, 'upper'), join(dir, 'lower'));
   await read(dir, 'convert', 'host.dxf', '--out', 'host.dwg');
   for (const file of ['host.dxf', 'host.dwg']) {
     const doc = await read(dir, 'info', file, '--full');
@@ -225,6 +228,22 @@ it('lists reference filenames and host-relative folders from DXF and DWG', async
       UNIX: ['plan.dwg', null],
       SHARE: [null, null],
     });
+    const availability = Object.fromEntries(
+      rowsOf(doc, 'xrefs').map((r) => [r.name, r.availability]),
+    );
+    assert.deepEqual(availability, {
+      UPPER: 'present',
+      LOWER: 'unchecked',
+      SIBLING: 'unchecked',
+      HERE: 'missing',
+      LOCAL: 'missing',
+      WINDOWS: 'unchecked',
+      NETWORK: 'unchecked',
+      UNIX: 'unchecked',
+      SHARE: 'unchecked',
+    });
+    const blocks = await read(dir, 'blocks', file, '--match', 'HERE', '--full');
+    assert.equal(rowsOf(blocks, 'blocks')[0]?.availability, 'missing');
     assert.doesNotMatch(JSON.stringify(doc), /private|server|share/);
   }
 });

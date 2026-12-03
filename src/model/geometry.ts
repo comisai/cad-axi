@@ -193,10 +193,15 @@ function bulgePrim(p: P3, q: P3, bulge: number, o: Mat): Prim {
   );
 }
 
+/** A stored polyline vertex in the polyline's coordinate system. */
+export function polylinePoint(e: Entity, p: readonly number[]): P3 {
+  return [p[0] ?? 0, p[1] ?? 0, (e.d3 ? undefined : e.elev) ?? p[2] ?? 0];
+}
+
 function polylinePrims(e: Entity): Prim[] {
   const pts = e.pts ?? [];
+  const ps = pts.map((q) => polylinePoint(e, q));
   if (e.d3) {
-    const ps = pts.map((q) => [q[0] ?? 0, q[1] ?? 0, q[2] ?? 0] as P3);
     const out: Prim[] = [];
     for (let i = 0; i + 1 < ps.length; i++)
       out.push({ t: 'seg', a: ps[i] as P3, b: ps[i + 1] as P3 });
@@ -205,11 +210,6 @@ function polylinePrims(e: Entity): Prim[] {
     return out;
   }
   const o = ocs(e.n);
-  const z = e.elev ?? 0;
-  const ps = pts.map(
-    (q) =>
-      [q[0] ?? 0, q[1] ?? 0, q.length > 2 && !e.elev ? (q[2] ?? 0) : z] as P3,
-  );
   const bulges = e.bulges ?? [];
   const out: Prim[] = [];
   const n = ps.length;

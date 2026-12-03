@@ -41,13 +41,18 @@ export interface CommandInput {
   io: Io;
 }
 
+export interface CommandResult {
+  output: string;
+  exitCode: number;
+}
+
 export interface CommandSpec {
   /** Empty for the home view. */
   name: string;
   args: ArgSpec[];
   flags: Record<string, FlagSpec>;
   summary: string;
-  run: (input: CommandInput) => Promise<string> | string;
+  run: (input: CommandInput) => Promise<string | CommandResult> | string;
 }
 
 export const BIN = 'cad-axi';

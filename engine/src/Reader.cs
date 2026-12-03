@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
 using ACadSharp;
@@ -401,7 +402,16 @@ internal static class Reader
         if (n >= 6 && bytes[0] == (byte)'A' && bytes[1] == (byte)'C'
             && char.IsAsciiDigit((char)bytes[2]) && char.IsAsciiDigit((char)bytes[3])
             && char.IsAsciiDigit((char)bytes[4]) && char.IsAsciiDigit((char)bytes[5]))
-            return ("dwg", Encoding.ASCII.GetString(bytes[..6]));
+        {
+            var version = Encoding.ASCII.GetString(bytes[..6]);
+            // ODA DWG specification sections 4.1 and 5.1: R2004+ security flags.
+            // R14/R2000 use a different header at this offset.
+            if (version is "AC1018" or "AC1021" or "AC1024" or "AC1027" or "AC1032"
+                && n >= 0x1c && bytes[6..11].IndexOfAnyExcept((byte)0) < 0
+                && (BinaryPrimitives.ReadUInt32LittleEndian(bytes[0x18..]) & 3) != 0)
+                throw new EngineError("encrypted");
+            return ("dwg", version);
+        }
         var text = Encoding.ASCII.GetString(bytes);
         if (text.StartsWith("AutoCAD Binary DXF", StringComparison.Ordinal)) return ("dxf", null);
         var lines = text.TrimStart('﻿').Split('\n', 6);

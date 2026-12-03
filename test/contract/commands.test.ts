@@ -63,13 +63,34 @@ for (const file of ['plan.dwg', 'plan.dxf']) {
       );
       assert.equal(doc.editable, 'yes');
       assert.deepEqual(rowsOf(doc, 'xrefs'), [
-        { name: 'BASE', file: 'base.dwg', folder: null },
+        {
+          name: 'BASE',
+          file: 'base.dwg',
+          folder: null,
+          availability: 'unchecked',
+        },
       ]);
       assert.doesNotMatch(
         JSON.stringify(doc),
         /made-up/,
         'the absolute folder is withheld',
       );
+    });
+
+    it('uses the declared unit and refuses a conflicting assumption', async () => {
+      assert.equal(
+        (await ok('info', file, '--units', 'mm')).units_basis,
+        'stated by the file',
+      );
+      for (const args of [
+        ['info'],
+        ['layers'],
+        ['measure'],
+        ['runs', '--layer', 'SAN'],
+      ] as const) {
+        const [command, ...flags] = args;
+        await fails('usage', 2, command, file, ...flags, '--units', 'ft');
+      }
     });
 
     it('layers: state, colour, entity count and length on each', async () => {

@@ -11,8 +11,10 @@ import {
 import {
   apply,
   type Box,
+  IDENTITY,
   lengthIn,
   ocs,
+  polylinePoint,
   primLength,
 } from '../model/geometry.ts';
 import { collectTexts, type TextItem } from '../model/texts.ts';
@@ -42,6 +44,7 @@ import {
   spaceOf,
   str,
 } from './common.ts';
+import { referenceFields } from './references.ts';
 
 function fileArg(input: CommandInput): string {
   const file = input.positionals[0];
@@ -143,7 +146,7 @@ export async function layers(input: CommandInput): Promise<string> {
 }
 
 export async function blocks(input: CommandInput): Promise<string> {
-  const { drawing: d } = await load(input, fileArg(input), true);
+  const { path, drawing: d } = await load(input, fileArg(input), true);
   const inserts = new Map<string, number>();
   for (const e of d.entities)
     if (e.kind === 'INSERT' && e.block)
@@ -165,9 +168,7 @@ export async function blocks(input: CommandInput): Promise<string> {
       inserts: inserts.get(b.name) ?? 0,
       entities: b.entities,
       attributes: b.attributes.join(', ') || null,
-      ...(b.external
-        ? { file: b.xref_file ?? null, folder: b.xref_folder ?? null }
-        : {}),
+      ...(b.external ? referenceFields(path, b) : {}),
     }))
     .sort((a, b) => b.inserts - a.inserts || a.name.localeCompare(b.name));
   const limit = positiveInt(input.values, 'limit', 20);
@@ -187,7 +188,9 @@ export async function blocks(input: CommandInput): Promise<string> {
       'inserts',
       'entities',
       'attributes',
-      ...(full && shown.some((row) => 'file' in row) ? ['file', 'folder'] : []),
+      ...(full && shown.some((row) => 'file' in row)
+        ? ['file', 'folder', 'availability']
+        : []),
     ],
     help: rows.length
       ? [
@@ -308,8 +311,19 @@ function anchor(e: Entity): readonly number[] | undefined {
       ? apply(ocs(e.n), e.at)
       : e.at;
   const p = e.pts?.[0];
-  if (p) return [p[0] ?? 0, p[1] ?? 0];
+  if (p) return apply(e.d3 ? IDENTITY : ocs(e.n), polylinePoint(e, p));
   return undefined;
+}
+
+function vertexFields(e: Entity): Row {
+  if (e.kind === 'LINE' && e.a && e.b) return { vertices: [e.a, e.b] };
+  if (e.kind !== 'LWPOLYLINE' && e.kind !== 'POLYLINE') return {};
+  const frame = e.d3 ? IDENTITY : ocs(e.n);
+  return {
+    vertices: e.pts?.map((p) => apply(frame, polylinePoint(e, p))),
+    closed: e.closed,
+    ...(e.d3 ? {} : { bulges: e.bulges, normal: e.n ?? [0, 0, 1] }),
+  };
 }
 
 function detail(
@@ -479,6 +493,7 @@ export async function query(input: CommandInput): Promise<string> {
         scale,
       ),
       ...(e.kind === 'INSERT' ? { block: e.block, scale } : {}),
+      ...(full || input.values.save ? vertexFields(e) : {}),
     });
     missingHandles.delete(e.h);
   }
@@ -516,6 +531,9 @@ export async function query(input: CommandInput): Promise<string> {
   const columns = ['h', 'kind', 'layer', 'at', 'detail'];
   const showInsertFields = full && shown.some((r) => r.kind === 'INSERT');
   if (showInsertFields) columns.push('block', 'scale');
+  if (full && shown.some((r) => 'vertices' in r)) columns.push('vertices');
+  if (full && shown.some((r) => 'closed' in r))
+    columns.push('closed', 'bulges', 'normal');
   const length_mode = lengthMode(spatial);
   const saved = save(input.io, str(input.values, 'save'), {
     length_mode,

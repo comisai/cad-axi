@@ -41,11 +41,12 @@ cad-axi layers <file>                    layers with their state, entity count a
 cad-axi blocks <file>                    blocks with insert counts and attribute tags
 cad-axi texts <file>                     the text on the drawing, decoded, with the stored form kept
 cad-axi query <file>                     entities by type, layer, block, area or handle, and counts of named blocks
+cad-axi area <file>                      plan area in square metres for each closed polyline and circle
 cad-axi measure <file>                   length by layer, linetype, colour, named group or pipe size
 cad-axi runs <file> --layer L            connected runs with the size labels beside them
 cad-axi render <file> --out f.svg        a picture to look at
 cad-axi diff <a> <b>                     what changed between two drawings
-cad-axi check <file>                     a fresh re-read: handles, owners and counts agree
+cad-axi check <file>                     print each verdict and exit 1 if any check fails
 cad-axi create --spec s.json --out f.dwg a new drawing from a closed specification
 cad-axi edit <file> --ops o.json --out f.dwg
                                          a copy with a closed list of changes applied
@@ -55,7 +56,7 @@ cad-axi version                          the package, engine and ACadSharp versi
 
 `cad-axi help <command>` gives each command's flags. Takeoffs measure plan length in world XY. Pass `--3d` to measure in XYZ and check `length_mode` in the result.
 
-`cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. Takeoff lengths are printed in metres once the unit is known.
+`cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. A conflicting `--units` exits with a usage error. Takeoff lengths are printed in metres once the unit is known.
 
 `cad-axi info <file> --full` lists external drawing references with their filenames and folders relative to the host drawing where known. It reads the reference metadata from the host drawing. `cad-axi texts <file> --full` shows the raw text and identifies legacy Hebrew decoding.
 
