@@ -45,7 +45,7 @@ cad-axi measure <file>                   length by layer, linetype, colour, name
 cad-axi runs <file> --layer L            connected runs with the size labels beside them
 cad-axi render <file> --out f.svg        a picture to look at
 cad-axi diff <a> <b>                     what changed between two drawings
-cad-axi check <file>                     a fresh re-read: handles, owners and counts agree
+cad-axi check <file>                     print each verdict and exit 1 if any check fails
 cad-axi create --spec s.json --out f.dwg a new drawing from a closed specification
 cad-axi edit <file> --ops o.json --out f.dwg
                                          a copy with a closed list of changes applied

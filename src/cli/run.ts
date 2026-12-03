@@ -462,8 +462,13 @@ export async function main(argv: string[], io: Io): Promise<number> {
       io.stdout(commandHelp(found));
       return 0;
     }
-    io.stdout(await spec.run({ ...parsed, io }));
-    return 0;
+    const result = await spec.run({ ...parsed, io });
+    if (typeof result === 'string') {
+      io.stdout(result);
+      return 0;
+    }
+    io.stdout(result.output);
+    return result.exitCode;
   } catch (thrown) {
     const axi =
       thrown instanceof AxiError

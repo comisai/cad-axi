@@ -1,7 +1,7 @@
 // `render`, `diff` and `check`.
 
 import { writeFileSync } from 'node:fs';
-import type { CommandInput } from '../cli/table.ts';
+import type { CommandInput, CommandResult } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import type { Drawing, Entity } from '../model/drawing.ts';
 import { ocs, primPoints, then } from '../model/geometry.ts';
@@ -274,7 +274,7 @@ export async function diff(input: CommandInput): Promise<string> {
   });
 }
 
-export async function check(input: CommandInput): Promise<string> {
+export async function check(input: CommandInput): Promise<CommandResult> {
   const { name, drawing: d } = await load(input, fileArg(input), true);
   const checks: Row[] = [];
   const add = (check: string, ok: boolean, detail: string) =>
@@ -351,7 +351,7 @@ export async function check(input: CommandInput): Promise<string> {
     `${d.end.errors} errors, ${d.end.warnings} warnings while reading`,
   );
   const failed = checks.filter((c) => c.result === 'fail').length;
-  return recordOutput(
+  const output = recordOutput(
     {
       file: name,
       result: failed
@@ -368,6 +368,7 @@ export async function check(input: CommandInput): Promise<string> {
         ]
       : ['Run `cad-axi info <file>` for what it holds'],
   );
+  return { output, exitCode: failed ? 1 : 0 };
 }
 
 export { ocs };
