@@ -173,7 +173,7 @@ flowchart LR
 
 ## 6. Engine protocol
 
-The engine is started once per command, with arguments only. It reads the named file and writes newline-delimited JSON to stdout. It never reads stdin. It writes only the temporary path the front end gives it.
+The engine is started with arguments only, once for each file a command parses (§8.1 says when a kept read is used instead). It reads the named file and writes newline-delimited JSON to stdout. It never reads stdin. It writes only the temporary path the front end gives it.
 
 | Verb | Takes | Gives |
 | --- | --- | --- |
@@ -228,6 +228,7 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 - Frozen and off layers are read and reported. `measure` and `runs` leave them out unless `--all` is given, and say how much they left out.
 - Model space is the default. Paper space layouts are listed by `info` and chosen with `--space`.
 - `query` and `measure` check flag values that are independent of the drawing before opening it. Each command reads the drawing once.
+- A successful read is kept: the engine's own record lines, compressed, in `$XDG_CACHE_HOME/cad-axi` or `~/.cache/cad-axi` (`CAD_AXI_CACHE` names another folder, or is `off`). The next reading command replays them instead of starting the engine. An entry is named by a hash of the path, size, modification time and SHA-256 of the file, the package version, protocol and engine binary, and the read options, including `--max-bytes`. It is kept only after an `end` record, and only if the file did not change during the read. It carries a SHA-256 of its contents, is written under a temporary name and renamed into place, and the least recently used entries are dropped past 512 MB. Any fault in the cache is a miss. `--no-cache` bypasses it. `create`, `edit` and `convert` do not use it: a write is made and checked from a fresh read.
 - Repeat `--block` and `--region` with `query` to extract entities in the union of the regions. With `--count`, each named block and region pair gets a row, including zero counts. This counts INSERT entities directly in the chosen space by their insertion points, including the box boundaries. An insert in two overlapping regions counts once in each. With no regions, there is one count per block for the chosen space.
 
 ### 8.2 Geometry and measuring
@@ -357,7 +358,7 @@ DWG parsing has a long bug record in every implementation. ODA's advisory page l
 - The tool never resolves external references, images, OLE objects, data links or UNC paths. It lists them as metadata. When a source carries them, `info` and every write record say so, because an edited copy passes them on to the owner's CAD.
 - `info` and `blocks --full` show the reference filename and a lexical host-relative folder when the saved location supplies one. A same-folder reference uses `.`. An absolute Linux path inside the host folder can be made relative to it. Other absolute references show the filename, with no folder. The engine reads these values from the host drawing without opening the destination.
 - Its own outputs never add any of them.
-- It writes only the temporary file, `--out` and `--save`.
+- It writes only the temporary file, `--out` and `--save`. The front end also writes its cache (§8.1): a folder of mode 0700 and entries of mode 0600 that hold drawing content. A link, another user's folder or a folder others can write to is not used. A workbench gives each task its own cache folder, so one task cannot put records in front of another.
 
 ## 9. Skills
 

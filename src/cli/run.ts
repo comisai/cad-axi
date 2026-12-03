@@ -9,6 +9,7 @@ import {
   LAYER_FLAG,
   LIMIT_FLAG,
   MAX_BYTES_FLAG,
+  NO_CACHE_FLAG,
   REGION_FLAG,
   SAVE_FLAG,
   SPACE_FLAG,
@@ -67,7 +68,9 @@ const AS: FlagSpec = {
   value: '<2018|2013|2010|2004|2000>',
   summary: 'Output version, default 2018',
 };
-const READ = { 'max-bytes': MAX_BYTES_FLAG };
+const SOURCE = { 'max-bytes': MAX_BYTES_FLAG };
+/** A command that only reads may reuse a kept read of its file. */
+const READ = { ...SOURCE, 'no-cache': NO_CACHE_FLAG };
 const THREE_D: FlagSpec = {
   type: 'boolean',
   summary: 'Measure 3D length in XYZ. The default is plan length in XY.',
@@ -402,7 +405,7 @@ export const COMMANDS: readonly CommandSpec[] = [
           "Copy this drawing's units, layers, linetypes and text styles: an overlay",
       },
       as: AS,
-      ...READ,
+      ...SOURCE,
     },
     summary:
       'A new drawing from a specification, read again and checked before it is written',
@@ -420,7 +423,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       },
       out: OUT,
       as: AS,
-      ...READ,
+      ...SOURCE,
     },
     summary:
       'A copy with a closed list of operations applied; refuses a drawing it cannot carry',
@@ -429,7 +432,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   {
     name: 'convert',
     args: FILE,
-    flags: { out: OUT, as: AS, ...READ },
+    flags: { out: OUT, as: AS, ...SOURCE },
     summary:
       'A copy in another version or format, under the same refusal and checks',
     run: convert,
@@ -465,8 +468,9 @@ export function topHelp(): string {
     coordinates:
       'drawing units in world coordinates, as the CAD program shows them; lengths are printed in metres when the units are known',
     files:
-      'reads only the files named; writes only --out and --save, and never replaces a drawing',
-    settings: 'COMIS_DEADLINE (epoch ms): stop and say so before this time',
+      'reads only the files named; writes only --out, --save and its own cache, and never replaces a drawing',
+    settings:
+      'COMIS_DEADLINE (epoch ms): stop and say so before this time. CAD_AXI_CACHE: the private folder that keeps drawings already read (default $XDG_CACHE_HOME/cad-axi or ~/.cache/cad-axi), or off',
   })}\n${helpBlock([`Run \`${BIN} help <command>\` for its flags`])}`;
 }
 

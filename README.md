@@ -8,7 +8,7 @@ cad-axi is an AXI, an [agent experience interface](https://axi.md). Every comman
 - prints compact [TOON](https://github.com/toon-format/toon) text on stdout, bounded in size;
 - refuses bad input and says exactly what is wrong;
 - ends with hints for the next command;
-- reads only the files it is given, writes only the file it is told to write, and never uses the network.
+- reads only the files it is given, writes only the file it is told to write and its own private cache, and never uses the network.
 
 It is built to run inside Comis, next to [`drawing-axi`](https://github.com/comisai/drawing-axi), which reads drawings plotted to PDF. It also works on its own.
 
@@ -30,7 +30,17 @@ It runs on Linux on x64 and arm64, with Node 22.18 or later and glibc 2.38 or la
 
 ## How it works
 
-A TypeScript front end runs the commands. A small engine, compiled ahead of time from the MIT-licensed [ACadSharp](https://github.com/DomCR/ACadSharp) library, reads and writes the files. The front end starts the engine as a separate process, under a memory cap and a time limit, for each command, and does all measuring and formatting itself.
+A TypeScript front end runs the commands. A small engine, compiled ahead of time from the MIT-licensed [ACadSharp](https://github.com/DomCR/ACadSharp) library, reads and writes the files. The front end starts the engine as a separate process, under a memory cap and a time limit, and does all measuring and formatting itself.
+
+## A drawing is parsed once
+
+Parsing a large drawing takes seconds and about a gigabyte of memory, and a takeoff runs many commands on one file. So a reading command keeps what the engine read, and the next one on the same file uses that instead of parsing it again. The output is the same either way; `cad-axi info` says `cache: hit`, `miss` or `off`.
+
+- The cache is `$XDG_CACHE_HOME/cad-axi`, or `~/.cache/cad-axi`. Set `CAD_AXI_CACHE` to another folder's full path, or to `off`.
+- It holds the content of your drawings. The folder is made with mode 0700 and its entries with 0600, and a folder others can write to is not used. Give each task or user its own folder, and delete the folder to forget what was read.
+- An entry belongs to one file path, size, modification time and SHA-256, one engine build and one way of reading, so a changed file is read again. `info` reads less than `layers` does, so each of those parses once.
+- Only a whole, successful read is kept. A damaged entry is ignored and replaced. Past 512 MB the least recently used entries are dropped.
+- `--no-cache` parses the file again and keeps nothing. `create`, `edit` and `convert` never use the cache.
 
 `cad-axi-engine` is internal to the package. Use the `cad-axi` commands below for drawing data.
 
