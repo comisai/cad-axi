@@ -188,15 +188,21 @@ for (const v of versions) {
   }
 }
 for (const row of report.measures.round_trips) {
-  // AC1021 DWG writing is not in ACadSharp 3.8.35: it must refuse, not fail.
-  // ACadSharp 3.8.35's R14 writer drops entities; cad-axi never offers R14
-  // output, so this row is recorded, not gated.
+  // ACadSharp's R14 writer drops entities; cad-axi never offers R14 output,
+  // so this row is recorded, not gated.
   if (row.version === 'AC1014' && row.format === 'dwg') {
     report.measures.ac1014_dwg_write = row;
     continue;
   }
+  // ACadSharp 3.8.35 had no AC1021 DWG writer, and 3.8.67 has one. cad-axi
+  // does not offer 2007 DWG output yet: the engine must refuse it cleanly or
+  // write a file that reads back whole, never fail.
   if (row.version === 'AC1021' && row.format === 'dwg')
-    gate('AC1021 DWG write refused cleanly', row.write === 'unsupported', row);
+    gate(
+      'AC1021 DWG write refused cleanly or whole',
+      row.write === 'unsupported' || row.ok,
+      row,
+    );
   else gate(`round trip ${row.version} ${row.format}`, row.ok, row);
 }
 

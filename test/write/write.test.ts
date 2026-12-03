@@ -4,6 +4,7 @@
 // (scripts/oracles/write-matrix.mjs).
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   readdirSync,
@@ -14,6 +15,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
+import { enginePath } from '../../src/bridge/engine.ts';
 import { blockQueryDxf, overlaySpec } from '../fixtures/block-query.ts';
 import { dimensionsDxf } from '../fixtures/dimensions.ts';
 import {
@@ -24,6 +26,7 @@ import {
   structuredEditDxf,
 } from '../fixtures/edit-guard.ts';
 import { mirroredDxf } from '../fixtures/move.ts';
+import { REVIT, revitSheetDxf } from '../fixtures/revit-sheet.ts';
 import { ANSWERS } from '../fixtures/sample.ts';
 import { SHEET } from '../fixtures/sheet.ts';
 import { body, fixtureFolder, m, rowsOf, runBinary } from '../helpers.ts';
@@ -301,7 +304,7 @@ describe('convert', () => {
       join(dir, 'tiles.dxf'),
       dxfWithMaterials(['Global', 'ByLayer', 'ByBlock'], true),
     );
-    // The records themselves are still unverified, in either format.
+    // The records themselves are carried between DWG files only.
     const doc = await fails(
       'would_lose',
       'convert',
@@ -309,7 +312,7 @@ describe('convert', () => {
       '--out',
       'tiles-copy.dxf',
     );
-    assert.match(String(doc.first), /XRECORD x18/);
+    assert.match(String(doc.first), /XRECORD \(in DXF\) x18/);
     assert.doesNotMatch(JSON.stringify(doc), /MATERIAL \(in DXF\)/);
     const info = await ok('info', 'tiles.dxf');
     assert.doesNotMatch(String(info.editable_reason), /MATERIAL/);
@@ -965,5 +968,192 @@ describe('move', () => {
       const want = (before[i] as number) + (by[i] as number);
       assert.ok(Math.abs(got - want) < 1, `${got} for ${want}`);
     }
+  });
+});
+
+describe('a sheet exported from a building model', () => {
+  // The objects the engine reads the content of, by handle; an image's
+  // reactor by the image that owns it, since the writer makes it again.
+  const contents = (file: string) =>
+    execFileSync(enginePath(), ['read', join(dir, file), '--entities'], {
+      encoding: 'utf8',
+    })
+      .split('\n')
+      .filter((l) => l.includes('"type":"content"'))
+      .map((l) => JSON.parse(l))
+      .map(({ p: _p, h, top: _top, ...c }) =>
+        JSON.stringify(c.name === 'IMAGEDEF_REACTOR' ? c : { h, ...c }),
+      )
+      .sort();
+  const opsFile = (name: string, ops: unknown[]) => {
+    writeFileSync(join(dir, name), JSON.stringify({ ops }));
+    return name;
+  };
+  const noteLine = async (file: string) => {
+    const line = rowsOf(
+      await ok('query', file, '--layer', 'NOTE'),
+      'entities',
+    )[0];
+    assert.equal(line?.kind, 'LINE');
+    return String(line?.h);
+  };
+
+  before(() => {
+    // The engine writes the DWG itself: a DXF source of these records is
+    // refused, as the DXF reader does not keep them.
+    writeFileSync(join(dir, 'revit.dxf'), revitSheetDxf());
+    writeFileSync(join(dir, 'revit-none.json'), JSON.stringify({ ops: [] }));
+    for (const [as, code] of [
+      ['2018', 'AC1032'],
+      ['2013', 'AC1027'],
+    ] as const)
+      execFileSync(enginePath(), [
+        'edit',
+        join(dir, 'revit.dxf'),
+        '--ops',
+        join(dir, 'revit-none.json'),
+        '--out',
+        join(dir, `revit-${as}.dwg`),
+        '--as',
+        code,
+      ]);
+  });
+
+  it('holds visual styles, xrecords, an image and a draw order, and is editable', async () => {
+    const info = await ok('info', 'revit-2018.dwg', '--full');
+    assert.equal(info.editable, 'yes', String(info.editable_reason));
+    const names = contents('revit-2018.dwg').map((c) => JSON.parse(c).name);
+    for (const [name, count] of [
+      ['VISUALSTYLE', 3],
+      ['XRECORD', 3],
+      ['IMAGEDEF', 1],
+      ['IMAGEDEF_REACTOR', 1],
+      ['RASTERVARIABLES', 1],
+      ['SORTENTSTABLE', 1],
+    ] as const)
+      assert.equal(names.filter((n) => n === name).length, count, name);
+  });
+
+  for (const as of ['2018', '2013'])
+    it(`edits a ${as} sheet: only the moved line changes, every record stays`, async () => {
+      const file = `revit-${as}.dwg`;
+      const h = await noteLine(file);
+      const out = `revit-${as}-moved.dwg`;
+      const doc = await ok(
+        'edit',
+        file,
+        '--ops',
+        opsFile(`revit-move-${as}.json`, [{ op: 'move', h, by: [0, -200] }]),
+        '--out',
+        out,
+        '--as',
+        as,
+      );
+      assert.equal(doc.entities_changed, 1);
+      assert.deepEqual(
+        rowsOf(await ok('diff', file, out, '--each'), 'entities').map((r) => [
+          r.h,
+          r.change,
+        ]),
+        [[h, 'changed: geometry']],
+      );
+      assert.deepEqual(contents(out), contents(file));
+    });
+
+  it('moves the image, and deletes it with its reactor', async () => {
+    await ok(
+      'edit',
+      'revit-2018.dwg',
+      '--ops',
+      opsFile('revit-image-move.json', [
+        { op: 'move', h: REVIT.image, by: [10, 5] },
+      ]),
+      '--out',
+      'revit-image-moved.dwg',
+    );
+    const moved = rowsOf(
+      await ok(
+        'query',
+        'revit-image-moved.dwg',
+        '--space',
+        'Sheet',
+        '--handle',
+        REVIT.image,
+      ),
+      'entities',
+    )[0];
+    assert.equal(moved?.at, '710,25');
+    const doc = await ok(
+      'edit',
+      'revit-2018.dwg',
+      '--ops',
+      opsFile('revit-image-delete.json', [{ op: 'delete', h: REVIT.image }]),
+      '--out',
+      'revit-no-image.dwg',
+    );
+    assert.equal(doc.entities_deleted, 1);
+    const left = contents('revit-no-image.dwg').map((c) => JSON.parse(c).name);
+    assert.equal(left.includes('IMAGEDEF_REACTOR'), false);
+    assert.equal(left.includes('IMAGEDEF'), true);
+  });
+
+  it('deletes lines in the draw order and with records, which go with them', async () => {
+    await ok(
+      'edit',
+      'revit-2018.dwg',
+      '--ops',
+      opsFile('revit-delete.json', [
+        { op: 'delete', h: REVIT.ordered },
+        { op: 'delete', h: REVIT.tagged },
+      ]),
+      '--out',
+      'revit-deleted.dwg',
+    );
+    const after = contents('revit-deleted.dwg').map((c) => JSON.parse(c));
+    const order = after.find((c) => c.name === 'SORTENTSTABLE');
+    assert.deepEqual(order?.pairs, []);
+    assert.equal(after.filter((c) => c.name === 'XRECORD').length, 2);
+  });
+
+  it('converts to 2013, and refuses versions and formats that change the records', async () => {
+    await ok(
+      'convert',
+      'revit-2018.dwg',
+      '--out',
+      'revit-to-2013.dwg',
+      '--as',
+      '2013',
+    );
+    assert.deepEqual(contents('revit-to-2013.dwg'), contents('revit-2018.dwg'));
+    for (const as of ['2010', '2004']) {
+      const doc = await fails(
+        'would_lose',
+        'convert',
+        'revit-2018.dwg',
+        '--out',
+        `revit-to-${as}.dwg`,
+        '--as',
+        as,
+      );
+      assert.match(String(doc.first), /VISUALSTYLE \(in another version\) x3/);
+    }
+    const dxf = await fails(
+      'would_lose',
+      'convert',
+      'revit-2018.dwg',
+      '--out',
+      'revit-copy.dxf',
+    );
+    assert.match(String(dxf.message), /VISUALSTYLE \(in DXF\)/);
+    assert.match(String(dxf.message), /XRECORD \(in DXF\)/);
+    const fromDxf = await fails(
+      'would_lose',
+      'convert',
+      'revit.dxf',
+      '--out',
+      'revit-from-dxf.dwg',
+    );
+    assert.match(String(fromDxf.message), /IMAGE \(in DXF\)/);
+    assert.equal(existsSync(join(dir, 'revit-copy.dxf')), false);
   });
 });

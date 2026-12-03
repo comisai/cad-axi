@@ -11,6 +11,7 @@ import {
   type Drawing,
   type Entity,
   emptyDrawing,
+  type ObjectContent,
 } from '../../src/model/drawing.ts';
 import { preflight } from '../../src/write/preflight.ts';
 import {
@@ -19,7 +20,11 @@ import {
   type Names,
   outsideCodepage,
 } from '../../src/write/schema.ts';
-import { verifyCreate, verifyEdit } from '../../src/write/verify.ts';
+import {
+  contentLost,
+  verifyCreate,
+  verifyEdit,
+} from '../../src/write/verify.ts';
 import { tempDir } from '../helpers.ts';
 
 const base = (): Names => ({
@@ -807,12 +812,12 @@ describe('the verify step', () => {
       ['LINE', 3],
       ['ACAD_TABLE', 1],
     ]);
-    d.objects = [{ name: 'XRECORD', count: 2, unknown: false }];
+    d.objects = [{ name: 'SUN', count: 2, unknown: true }];
     const pf = preflight(d);
     assert.equal(pf.editable, false);
     assert.deepEqual(
       pf.losses.map((l) => l.name),
-      ['XRECORD', 'ACAD_TABLE'],
+      ['SUN', 'ACAD_TABLE'],
     );
     d.kinds = new Map([['LINE', 3]]);
     d.objects = [{ name: 'DICTIONARY', count: 9, unknown: false }];
@@ -871,6 +876,191 @@ describe('the verify step', () => {
     assert.equal(
       code(() => verifyEdit(src, out('dwg', 11), [], [])),
       'verify_failed:',
+    );
+  });
+});
+
+describe('visual styles, xrecords, images and draw order', () => {
+  // A sheet as a building-model program exports it, as the engine reads it.
+  const sheet = (version = 'AC1032', format: 'dwg' | 'dxf' = 'dwg') => {
+    const d = drawing([
+      e({ h: 'A', a: [0, 0, 0], b: [1, 0, 0] }),
+      e({ h: 'B', a: [0, 1, 0], b: [1, 1, 0] }),
+      e({
+        h: 'I',
+        kind: 'IMAGE',
+        at: [0, 0, 0],
+        imagedef: 'D',
+        sig: 'img',
+      }),
+    ]);
+    d.header = { ...d.header, version, format };
+    d.kinds = new Map([
+      ['LINE', 2],
+      ['IMAGE', 1],
+    ]);
+    d.classes = [
+      ['VISUALSTYLE', 2, false],
+      ['IMAGE', 1, true],
+      ['IMAGEDEF', 1, false],
+      ['IMAGEDEF_REACTOR', 1, false],
+      ['RASTERVARIABLES', 1, false],
+      ['SORTENTSTABLE', 1, false],
+    ].map(([name, instances, entity]) => ({
+      name: name as string,
+      cpp: '',
+      app: '',
+      instances: instances as number,
+      entity: entity as boolean,
+      unknown: 0,
+    }));
+    d.objects = [
+      ['DICTIONARY', 4],
+      ['VISUALSTYLE', 2],
+      ['XRECORD', 1],
+      ['IMAGEDEF', 1],
+      ['RASTERVARIABLES', 1],
+      ['SORTENTSTABLE', 1],
+    ].map(([name, count]) => ({
+      name: name as string,
+      count: count as number,
+      unknown: false,
+    }));
+    const c = (x: Partial<ObjectContent>): ObjectContent => ({
+      h: '',
+      name: 'XRECORD',
+      owner: 'R',
+      top: '',
+      ...(x.pairs ? {} : { sig: 's' }),
+      ...x,
+    });
+    d.contents = [
+      c({ h: 'V1', name: 'VISUALSTYLE', sig: 'v1' }),
+      c({ h: 'V2', name: 'VISUALSTYLE', sig: 'v2' }),
+      c({ h: 'X1', sig: 'x1' }),
+      c({ h: 'X2', owner: 'XD', top: 'A', sig: 'x2' }),
+      c({ h: 'D', name: 'IMAGEDEF', sig: 'd' }),
+      c({ h: 'R1', name: 'IMAGEDEF_REACTOR', owner: 'I', top: 'I', sig: 'r' }),
+      c({ h: 'RV', name: 'RASTERVARIABLES', sig: 'rv' }),
+      c({
+        h: 'S',
+        name: 'SORTENTSTABLE',
+        owner: 'SD',
+        top: '*Model_Space',
+        pairs: [
+          ['A', 'F0'],
+          ['B', 'F1'],
+        ],
+      }),
+    ];
+    return d;
+  };
+
+  it('a DWG edit of them goes ahead; a DXF copy, a DXF source and a pre-2013 copy are refused', () => {
+    assert.equal(preflight(sheet(), 'dwg', 'AC1032').editable, true);
+    assert.equal(preflight(sheet('AC1027'), 'dwg', 'AC1032').editable, true);
+    const dxf = preflight(sheet(), 'dxf', 'AC1032');
+    assert.deepEqual(dxf.losses, []);
+    assert.deepEqual(
+      dxf.dxfOnly.map((l) => l.name),
+      [
+        'VISUALSTYLE (in DXF)',
+        'IMAGE (in DXF)',
+        'IMAGEDEF (in DXF)',
+        'RASTERVARIABLES (in DXF)',
+        'SORTENTSTABLE (in DXF)',
+        'XRECORD (in DXF)',
+      ],
+    );
+    assert.ok(
+      preflight(sheet('AC1032', 'dxf'), 'dwg', 'AC1032').losses.some(
+        (l) => l.name === 'XRECORD (in DXF)',
+      ),
+    );
+    const older = preflight(sheet(), 'dwg', 'AC1024');
+    assert.deepEqual(
+      older.losses.map((l) => l.name),
+      ['VISUALSTYLE (in another version)'],
+    );
+    assert.match(older.reason, /VISUALSTYLE \(in another version\) \(2\)/);
+  });
+
+  it('passes a copy that keeps every object, with the image reactor made again', () => {
+    const out = sheet();
+    out.contents = out.contents.map((c) =>
+      c.name === 'IMAGEDEF_REACTOR' ? { ...c, h: 'R9' } : c,
+    );
+    assert.equal(contentLost(sheet(), out, new Set()), 0);
+    assert.equal(verifyEdit(sheet(), out, [], []).kept, 3);
+  });
+
+  it('catches an object changed, lost or moved to another owner', () => {
+    const changed = sheet();
+    changed.contents = changed.contents.map((c) =>
+      c.h === 'V2' ? { ...c, sig: 'other' } : c,
+    );
+    assert.equal(contentLost(sheet(), changed, new Set()), 1);
+    assert.equal(
+      code(() => verifyEdit(sheet(), changed, [], [])),
+      'verify_failed:',
+    );
+    const lost = sheet();
+    lost.contents = lost.contents.filter((c) => c.h !== 'X1');
+    assert.equal(contentLost(sheet(), lost, new Set()), 1);
+    const reparented = sheet();
+    reparented.contents = reparented.contents.map((c) =>
+      c.h === 'X1' ? { ...c, owner: 'Q' } : c,
+    );
+    assert.equal(contentLost(sheet(), reparented, new Set()), 1);
+    const noReactor = sheet();
+    noReactor.contents = noReactor.contents.filter(
+      (c) => c.name !== 'IMAGEDEF_REACTOR',
+    );
+    assert.equal(contentLost(sheet(), noReactor, new Set()), 1);
+  });
+
+  it('a deleted entity takes its records and its draw-order pair, and nothing else', () => {
+    const out = sheet();
+    out.entities = out.entities.filter((x) => x.h !== 'A');
+    out.byOwner.set('*Model_Space', out.entities);
+    out.blocks.set('*Model_Space', {
+      ...(out.blocks.get('*Model_Space') as NonNullable<
+        ReturnType<Drawing['blocks']['get']>
+      >),
+      entities: 2,
+    });
+    out.contents = out.contents
+      .filter((c) => c.h !== 'X2')
+      .map((c) => (c.pairs ? { ...c, pairs: [['B', 'F1']] } : c));
+    const ops = [{ op: 'delete', h: 'A' }];
+    assert.equal(verifyEdit(sheet(), out, ops, []).deleted, 1);
+    // The pair of an entity that was not deleted must stay.
+    const wrong = sheet();
+    wrong.contents = wrong.contents.map((c) =>
+      c.pairs ? { ...c, pairs: [['A', 'F0']] } : c,
+    );
+    assert.equal(contentLost(sheet(), wrong, new Set()), 1);
+  });
+
+  it('a deleted image takes its class instance and its reactor', () => {
+    const out = sheet();
+    out.entities = out.entities.filter((x) => x.h !== 'I');
+    out.byOwner.set('*Model_Space', out.entities);
+    out.blocks.set('*Model_Space', {
+      ...(out.blocks.get('*Model_Space') as NonNullable<
+        ReturnType<Drawing['blocks']['get']>
+      >),
+      entities: 2,
+    });
+    out.classes = out.classes.map((c) =>
+      c.name === 'IMAGE' || c.name === 'IMAGEDEF_REACTOR'
+        ? { ...c, instances: 0 }
+        : c,
+    );
+    out.contents = out.contents.filter((c) => c.name !== 'IMAGEDEF_REACTOR');
+    assert.equal(
+      verifyEdit(sheet(), out, [{ op: 'delete', h: 'I' }], []).deleted,
+      1,
     );
   });
 });

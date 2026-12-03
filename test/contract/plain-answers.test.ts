@@ -105,12 +105,13 @@ describe('--save with a --full output over the limit', () => {
 
 describe('read warnings', () => {
   it('info --full and check --full list what info and check count', async () => {
-    const short = await ok('info', 'small.dwg');
+    // Text in a style the drawing does not define: the reader warns.
+    const short = await ok('info', 'style.dxf');
     assert.ok(Number(short.read_warnings) > 0, 'the drawing warns');
     assert.equal(short.read_notes, undefined);
 
     for (const command of ['info', 'check']) {
-      const doc = await ok(command, 'small.dwg', '--full');
+      const doc = await ok(command, 'style.dxf', '--full');
       const notes = rowsOf(doc, 'read_notes');
       assert.ok(
         notes.some(

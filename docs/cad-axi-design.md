@@ -111,7 +111,7 @@ The survey of 2026-11-22 looked at every open and closed engine that reads or wr
 
 | Engine | Licence | DWG read | DWG write | Verdict |
 | --- | --- | --- | --- | --- |
-| **ACadSharp 3.8.35** | MIT | AC1014 to AC1032 | AC1014 to AC1032, except AC1021 (merged on `master` on 2026-11-03, not yet released) | **Chosen** (§4.2) |
+| **ACadSharp 3.8.35** (3.8.67 since 2026-12-03) | MIT | AC1014 to AC1032 | AC1014 to AC1032, except AC1021 (merged on `master` on 2026-11-03, not yet released; in 3.8.67, but cad-axi does not offer it yet) | **Chosen** (§4.2) |
 | LibreDWG 0.14 | GPL-3.0+ | R1.x to R2018, "about 99%" | 0.14: up to R2004; "R2010-R2018 writing leads to CRC errors still". 0.15, dated 2026-11-28, adds R2007 and makes R2018 the default | Rejected as the engine; used as an independent checker in CI (§12) |
 | acadrust 0.6.8 | MPL-2.0 | AC1009 to AC1032 (claimed) | AC1009 to AC1032 (claimed) | The documented alternative. Ten months old, unverified, ported from ACadSharp |
 | libdxfrw (LibreCAD master) | GPL-2.0+ | R14 and later, "experimental" | r2000 to r2018, "experimental" | Rejected: GPL, and its own authors call it experimental |
@@ -286,7 +286,7 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 
 Every edit passes five checks.
 
-1. **A preflight decides whether the source can be re-saved at all.** The engine's class census lists every class in the file. An edit proceeds only when every class is on the tool's verified list: classes that the write matrix (§12) has shown survive a round trip. The list starts small and grows only with evidence. A class not on it stops the edit with `would_lose`, with the classes and their counts. AEC objects, proxies, unknown objects, tables and 3D solids start off the list. Hatches and splines are on it between DWG files only (`docs/write-matrix.md`).
+1. **A preflight decides whether the source can be re-saved at all.** The engine's class census lists every class in the file. An edit proceeds only when every class is on the tool's verified list: classes that the write matrix (§12) has shown survive a round trip. The list starts small and grows only with evidence. A class not on it stops the edit with `would_lose`, with the classes and their counts. AEC objects, proxies, unknown objects, tables and 3D solids start off the list. Hatches, splines, images, visual styles, xrecords, raster variables and draw-order tables are on it between DWG files only (`docs/write-matrix.md`).
 2. **Edits are data in a closed language.** The worker writes an operations file addressed by handles from `query`: `set_text`, `set_attribute`, `move`, `delete`, `set_layer`, `set_layer_props` (a layer's colour, linetype or on state), `add_layer`, `add_line`, `add_polyline`, `add_circle`, `add_arc`, `add_text`, `add_mtext` and `add_insert` (of a block the file defines). The front end validates it against a schema: at most 1,000 operations, handles that exist, finite coordinates, capped text, valid layer names. No operation can add an external reference, image, OLE object, field, data link or network path. `move` shifts every position of an entity, in its own coordinate system, and changes nothing else; it refuses a dimension, whose picture is a stored block.
 3. **The output version defaults to AC1032.** `--as` accepts older versions with a warning that AutoCAD may ask to recover the file.
 4. **The tool checks its own output before it reports success** (§8.9).

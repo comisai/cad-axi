@@ -21,6 +21,13 @@ import type { Drawing } from '../model/drawing.ts';
 // extended data. Hatches and splines are proved in DWG only: the DXF reader
 // drops a hatch's style and adds a seed point, and drops a spline's knot
 // parametrization, so a DXF copy or a DXF source of them is refused.
+//
+// Visual styles, xrecords, raster images with their definitions, reactors
+// and raster variables, and draw-order tables are read in full too (a digest
+// of each object's content, by handle) and carried between DWG files: the
+// DXF writer leaves visual styles and most xrecords out and changes image
+// definitions, so they are DWG only as well. A visual style keeps its
+// content only within one version, or between 2013 and later versions.
 
 /** Entity kinds the write matrix carries without loss. */
 export const VERIFIED_KINDS: ReadonlySet<string> = new Set([
@@ -40,25 +47,35 @@ export const VERIFIED_KINDS: ReadonlySet<string> = new Set([
   'HATCH',
   'SPLINE',
   'DIMENSION',
+  'IMAGE',
 ]);
 
 /** Verified kinds that DXF does not carry through the engine's reader. */
-export const DWG_ONLY_KINDS: ReadonlySet<string> = new Set(['HATCH', 'SPLINE']);
+export const DWG_ONLY_KINDS: ReadonlySet<string> = new Set([
+  'HATCH',
+  'SPLINE',
+  'IMAGE',
+]);
 
 /**
  * Classes whose objects the writer models itself: those it writes into every
- * new drawing. Visual styles and xrecords from AutoCAD's files were lost in
- * the matrix, and stay off.
+ * new drawing, and those whose content the engine reads and the verify step
+ * compares object by object.
  */
 export const VERIFIED_CLASSES: ReadonlySet<string> = new Set([
   'ACDBDICTIONARYWDFLT',
   'ACDBPLACEHOLDER',
   'DICTIONARYVAR',
+  'IMAGEDEF',
+  'IMAGEDEF_REACTOR',
   'LAYOUT',
   'MATERIAL',
   'MLEADERSTYLE',
+  'RASTERVARIABLES',
   'SCALE',
+  'SORTENTSTABLE',
   'TABLESTYLE',
+  'VISUALSTYLE',
 ]);
 
 /** Non-graphical object types the writer models itself. */
@@ -73,7 +90,30 @@ export const VERIFIED_OBJECTS: ReadonlySet<string> = new Set([
   'MLINESTYLE',
   'SCALE',
   'TABLESTYLE',
+  'IMAGEDEF',
+  'RASTERVARIABLES',
+  'SORTENTSTABLE',
+  'VISUALSTYLE',
+  'XRECORD',
 ]);
+
+/** Verified object types that DXF does not carry through the engine. */
+export const DWG_ONLY_OBJECTS: ReadonlySet<string> = new Set([
+  'IMAGEDEF',
+  'RASTERVARIABLES',
+  'SORTENTSTABLE',
+  'VISUALSTYLE',
+  'XRECORD',
+]);
+
+/**
+ * Whether a visual style keeps its content from one DWG version to another:
+ * within one version, or between 2013 and later (measured on AutoCAD's
+ * sample drawings, docs/write-matrix.md).
+ */
+export function keepsVisualStyles(from: string, to: string): boolean {
+  return from === to || (from >= 'AC1027' && to >= 'AC1027');
+}
 
 export interface Loss {
   name: string;
@@ -110,7 +150,7 @@ function splinesLosingFit(d: Drawing): number {
 
 /** How a message names what only a DXF copy drops. */
 export function dxfDrops(list: readonly Loss[]): string {
-  const what = list.every((l) => l.what === 'object')
+  const what = list.every((l) => l.name.startsWith('MATERIAL'))
     ? 'drop its own materials'
     : 'not keep';
   return `${what}: ${list
@@ -168,6 +208,25 @@ export function preflight(
   for (const o of d.objects)
     if (o.unknown || !VERIFIED_OBJECTS.has(o.name))
       losses.push({ name: o.name, count: o.count, what: 'object' });
+    else if (DWG_ONLY_OBJECTS.has(o.name) && o.count > 0) {
+      const loss: Loss = {
+        name: `${o.name} (in DXF)`,
+        count: o.count,
+        what: 'object',
+      };
+      if (fromDxf) losses.push(loss);
+      else if (format === 'dxf') dxfOnly.push(loss);
+      else if (
+        o.name === 'VISUALSTYLE' &&
+        version &&
+        !keepsVisualStyles(d.header.version, version)
+      )
+        losses.push({
+          name: 'VISUALSTYLE (in another version)',
+          count: o.count,
+          what: 'object',
+        });
+    }
   const seen = new Set<string>();
   const unique = losses.filter((l) => {
     const k = l.name;

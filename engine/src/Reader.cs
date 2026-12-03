@@ -279,6 +279,7 @@ internal static class Reader
                         Entities.Write(rec, e, block.Name, unitEvidenceOnly: !entities);
             }
         }
+        if (entities) Objects.Write(rec, doc);
 
         foreach (var (name, count) in kinds)
             rec.Write("kind", w => { w.WriteString("name", name); w.WriteNumber("count", count); });

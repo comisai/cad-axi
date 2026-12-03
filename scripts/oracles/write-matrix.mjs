@@ -5,9 +5,13 @@
 // reads every DWG and ezdxf every DXF; each must find every entity kind the
 // engine wrote, with the same counts. LibreDWG and ezdxf run in CI only.
 //
+// A made-up sheet exported from a building model, with visual styles,
+// xrecords, an image and a draw order, is edited too: LibreDWG must read every
+// entity and every such object.
+//
 //   node scripts/oracles/write-matrix.mjs --cli <dist/bin/cad-axi.js>
-//     --libredwg <bin dir> --python <python with ezdxf> --work <dir>
-//     --report <file.json>
+//     --engine <engine binary> --libredwg <bin dir>
+//     --python <python with ezdxf> --work <dir> --report <file.json>
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -20,11 +24,13 @@ import {
   resizeLineOps,
   structuredEditDxf,
 } from '../../test/fixtures/edit-guard.ts';
+import { REVIT, revitSheetDxf } from '../../test/fixtures/revit-sheet.ts';
 import { SHEET } from '../../test/fixtures/sheet.ts';
 
 const { values: v } = parseArgs({
   options: {
     cli: { type: 'string' },
+    engine: { type: 'string' },
     libredwg: { type: 'string' },
     python: { type: 'string' },
     work: { type: 'string' },
@@ -163,7 +169,11 @@ const libredwgKinds = (file) => {
       const kind = o.entity.startsWith('DIMENSION_') ? 'DIMENSION' : o.entity;
       kinds[kind] = (kinds[kind] ?? 0) + 1;
     }
-  return { status: r.status, kinds, err: r.stderr.slice(-200) };
+  const objects = {};
+  for (const o of doc?.OBJECTS ?? [])
+    if (typeof o.object === 'string')
+      objects[o.object] = (objects[o.object] ?? 0) + 1;
+  return { status: r.status, kinds, objects, err: r.stderr.slice(-200) };
 };
 const ezdxfKinds = (file) => {
   const r = sh(v.python, [join(here, 'read_dxf.py'), join(work, file)]);
@@ -282,6 +292,69 @@ for (const [name, fixture, kinds] of [
       read.status === 0 &&
       Object.keys(same(mine.kinds, read.kinds)).length === 0,
     { write: write.stdout.slice(0, 300), diff: same(mine.kinds, read.kinds) },
+  );
+}
+
+// A sheet exported from a building model. The engine writes the DWG itself,
+// since the CLI refuses a DXF source of these records; the CLI then edits it.
+{
+  writeFileSync(join(work, 'revit.dxf'), revitSheetDxf());
+  writeFileSync(join(work, 'revit-none.json'), JSON.stringify({ ops: [] }));
+  const made = sh(resolve(v.engine), [
+    'edit',
+    'revit.dxf',
+    '--ops',
+    'revit-none.json',
+    '--out',
+    'revit.dwg',
+    '--as',
+    'AC1032',
+  ]);
+  const note = cli('query', 'revit.dwg', '--layer', 'NOTE');
+  const h = note.status === 0 && decode(note.stdout).entities?.[0]?.h;
+  writeFileSync(
+    join(work, 'revit-ops.json'),
+    JSON.stringify({
+      ops: [
+        { op: 'move', h: String(h), by: [0, -200] },
+        { op: 'move', h: REVIT.image, by: [10, 5] },
+        { op: 'delete', h: REVIT.ordered },
+      ],
+    }),
+  );
+  const write = cli(
+    'edit',
+    'revit.dwg',
+    '--ops',
+    'revit-ops.json',
+    '--out',
+    'revit-edited.dwg',
+  );
+  const mine = engineKinds('revit-edited.dwg');
+  const read = libredwgKinds('revit-edited.dwg');
+  const want = {
+    VISUALSTYLE: 3,
+    XRECORD: 3,
+    IMAGEDEF: 1,
+    IMAGEDEF_REACTOR: 1,
+    RASTERVARIABLES: 1,
+    SORTENTSTABLE: 1,
+  };
+  const objects = Object.fromEntries(
+    Object.keys(want).map((k) => [k, read.objects?.[k] ?? 0]),
+  );
+  gate(
+    'edit a sheet from a building model: LibreDWG reads every entity, visual style, xrecord, image object and draw order',
+    made.status === 0 &&
+      write.status === 0 &&
+      read.status === 0 &&
+      Object.keys(same(mine.kinds, read.kinds)).length === 0 &&
+      Object.keys(want).every((k) => objects[k] === want[k]),
+    {
+      write: write.stdout.slice(0, 300),
+      diff: same(mine.kinds, read.kinds),
+      objects,
+    },
   );
 }
 

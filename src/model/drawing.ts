@@ -207,7 +207,7 @@ export interface Entity {
   hstyle?: number;
   npaths?: number;
   nedges?: number;
-  /** A digest of the hatch's exact boundary edges, pattern lines and seeds. */
+  /** HATCH: a digest of its exact boundary edges, pattern lines and seeds. IMAGE: a digest of its clip and display settings. */
   sig?: string;
   /** The same digest without positions, with their count and their sum. */
   shape?: string;
@@ -216,6 +216,8 @@ export interface Entity {
   u?: P3;
   v?: P3;
   size?: P2;
+  /** IMAGE: the handle of the definition it shows. */
+  imagedef?: string;
   path_present?: boolean;
   w?: number;
   ht?: number;
@@ -225,7 +227,34 @@ export interface Entity {
   twist?: number;
   target?: P3;
   view_dir?: P3;
+  /** VIEWPORT: the handle of the visual style it shows with, if any. */
+  vstyle?: string;
   class?: string;
+}
+
+/**
+ * The content of one non-graphical object whose content the engine reads
+ * (Objects.cs): a digest of what it holds, or a draw-order table's pairs.
+ */
+export interface ObjectContent {
+  h: string;
+  /** The DXF name of its type, as in the object census. */
+  name: string;
+  /** The owner's handle; empty when it has none. */
+  owner: string;
+  /**
+   * The entity or table entry it hangs on, through dictionaries; empty when
+   * it hangs on the root dictionary.
+   */
+  top: string;
+  /**
+   * The type of the nearest object above it that is not a dictionary, such
+   * as the view style or material an xrecord hangs on. Absent when none.
+   */
+  under?: string;
+  sig?: string;
+  /** SORTENTSTABLE: [entity handle, sort handle]. */
+  pairs?: Array<[string, string]>;
 }
 
 export interface ClassInfo {
@@ -250,6 +279,8 @@ export interface Drawing {
   kinds: Map<string, number>;
   classes: ClassInfo[];
   objects: ObjectCount[];
+  /** Object content, read with the entities. */
+  contents: ObjectContent[];
   /** What the reader said about the file: its first distinct messages. */
   notes: Array<{ level: 'error' | 'warning'; text: string; count: number }>;
   end: {
@@ -286,6 +317,7 @@ export function emptyDrawing(): Drawing {
     kinds: new Map(),
     classes: [],
     objects: [],
+    contents: [],
     notes: [],
     end: {
       entities: 0,
@@ -345,6 +377,9 @@ export function reduce(d: Drawing, r: EngineRecord): void {
       return;
     case 'object':
       d.objects.push(rest as unknown as ObjectCount);
+      return;
+    case 'content':
+      d.contents.push(rest as unknown as ObjectContent);
       return;
     case 'note':
       d.notes.push(rest as unknown as Drawing['notes'][number]);

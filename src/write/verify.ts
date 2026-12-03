@@ -5,7 +5,13 @@
 
 import { changes } from '../commands/compare.ts';
 import { AxiError } from '../errors.ts';
-import type { Drawing, Entity, ObjectCount, P3 } from '../model/drawing.ts';
+import type {
+  Drawing,
+  Entity,
+  ObjectContent,
+  ObjectCount,
+  P3,
+} from '../model/drawing.ts';
 import { ocs } from '../model/geometry.ts';
 import { clampedKnots, type Op, type Spec, type SpecEntity } from './schema.ts';
 
@@ -361,6 +367,42 @@ export function carriedOut(a: Entity, b: Entity, ops: readonly Op[]): boolean {
   return changes(want, b).length === 0;
 }
 
+/**
+ * How an object is found again in the written drawing: by its handle, except
+ * an image's definition reactor, which the writer makes again with a new
+ * handle; that one is found by the image that owns it.
+ */
+const contentKey = (c: ObjectContent) =>
+  c.name === 'IMAGEDEF_REACTOR' ? `reactor of ${c.owner}` : c.h;
+
+/**
+ * Objects whose content the engine reads (visual styles, xrecords, images'
+ * definitions and reactors, raster variables, draw-order tables) that did not
+ * read back the same. One that hangs on a deleted entity may go with it, and
+ * a draw-order table loses the pairs of deleted entities and nothing else.
+ */
+export function contentLost(
+  source: Drawing,
+  out: Drawing,
+  deleted: ReadonlySet<string>,
+): number {
+  const got = new Map(out.contents.map((c) => [contentKey(c), c]));
+  let lost = 0;
+  for (const c of source.contents) {
+    const b = got.get(contentKey(c));
+    if (!b) {
+      if (!deleted.has(c.top) && !deleted.has(c.owner)) lost++;
+      continue;
+    }
+    if (b.name !== c.name || b.owner !== c.owner) lost++;
+    else if (c.pairs) {
+      const want = c.pairs.filter(([e]) => !deleted.has(e));
+      if (JSON.stringify(want) !== JSON.stringify(b.pairs ?? [])) lost++;
+    } else if (b.sig !== c.sig) lost++;
+  }
+  return lost;
+}
+
 export function verifyEdit(
   source: Drawing,
   out: Drawing,
@@ -376,7 +418,7 @@ export function verifyEdit(
       list.push(op);
       byHandle.set(op.h, list);
     }
-  const problems = { lost: 0, changed: 0, wrong: 0, census: 0 };
+  const problems = { lost: 0, changed: 0, wrong: 0, census: 0, objects: 0 };
   let kept = 0;
   let changedOk = 0;
   let deleted = 0;
@@ -429,10 +471,22 @@ export function verifyEdit(
   // The census: no class, object type or layer may be lost.
   // Files before AC1018 do not record how many objects a class has, so for
   // them a class need only be present; the object census below counts.
+  // A deleted entity takes its instance of its class with it, and a deleted
+  // image its definition reactor.
   const counted = out.header.version >= 'AC1018';
+  const deletedOf = new Map<string, number>();
+  for (const o of ops)
+    if (o.op === 'delete' && o.h) {
+      const kind = before.get(o.h)?.kind ?? '';
+      deletedOf.set(kind, (deletedOf.get(kind) ?? 0) + 1);
+    }
   for (const c of source.classes) {
     const got = out.classes.find((x) => x.name === c.name);
-    if (c.instances > 0 && (!got || (counted && got.instances < c.instances)))
+    const want =
+      c.instances -
+      (deletedOf.get(c.name) ?? 0) -
+      (c.name === 'IMAGEDEF_REACTOR' ? (deletedOf.get('IMAGE') ?? 0) : 0);
+    if (want > 0 && (!got || (counted && got.instances < want)))
       problems.census++;
   }
   // The DXF writer leaves out the default materials and the standard
@@ -482,9 +536,19 @@ export function verifyEdit(
     if (!got) problems.census++;
     else if (!b.layout && got.entities !== b.entities) problems.census++;
   }
-  if (problems.lost || problems.changed || problems.wrong || problems.census)
+  const gone = new Set(
+    ops.flatMap((o) => (o.op === 'delete' && o.h ? [o.h] : [])),
+  );
+  problems.objects = contentLost(source, out, gone);
+  if (
+    problems.lost ||
+    problems.changed ||
+    problems.wrong ||
+    problems.census ||
+    problems.objects
+  )
     throw failed(
-      `The written drawing did not match: ${problems.lost} entities lost, ${problems.changed} changed that no operation named, ${problems.wrong} operations not carried out as asked, ${problems.census} tables, blocks, classes or object types lost.`,
+      `The written drawing did not match: ${problems.lost} entities lost, ${problems.changed} changed that no operation named, ${problems.wrong} operations not carried out as asked, ${problems.census} tables, blocks, classes or object types lost, ${problems.objects} records changed or lost (visual styles, xrecords, image definitions, draw order).`,
       problems,
     );
   return {

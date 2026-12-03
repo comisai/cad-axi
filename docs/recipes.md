@@ -162,7 +162,7 @@ with `ops.json`, naming the handle `query` printed:
 ] }
 ```
 
-An edit is refused with `would_lose` when the drawing holds anything the writer is not verified to keep; then use the overlay. Hatches and splines are kept from a DWG to a DWG only. `move` shifts an entity and nothing else, and does not move a dimension. Every written drawing is a draft: open it in your CAD program and run AUDIT before relying on it.
+An edit is refused with `would_lose` when the drawing holds anything the writer is not verified to keep; then use the overlay. Hatches, splines, images, visual styles and xrecords are kept from a DWG to a DWG only, and visual styles only within one version or between 2013 and 2018. `move` shifts an entity and nothing else, and does not move a dimension. Every written drawing is a draft: open it in your CAD program and run AUDIT before relying on it.
 
 ## Change a layer's colour, linetype or state
 
