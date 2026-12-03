@@ -121,6 +121,12 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary: 'Only blocks whose name contains this',
       },
       all: { type: 'boolean', summary: 'Include anonymous blocks' },
+      by: {
+        type: 'string',
+        value: 'family',
+        summary:
+          'Group names by family, with inserts per view, for sheets exported from Revit',
+      },
       limit: LIMIT_FLAG,
       full: FULL_FLAG,
       save: SAVE_FLAG,
@@ -167,10 +173,17 @@ export const COMMANDS: readonly CommandSpec[] = [
         value: '<name>',
         summary: 'Inserts of this block',
       },
+      match: {
+        type: 'string',
+        multiple: true,
+        value: '<text>',
+        summary:
+          'Inserts of every block whose name contains this, case ignored. Repeat for several',
+      },
       count: {
         type: 'boolean',
         summary:
-          'Count inserts per named block and region, including zero counts',
+          'Count inserts per named or matched block and region, with a total per --match',
       },
       handle: {
         type: 'string',
@@ -322,6 +335,11 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary: 'Picture width in pixels, default 1600',
       },
       'no-text': { type: 'boolean', summary: 'Leave the text out' },
+      'max-points': {
+        type: 'string',
+        value: '<n>',
+        summary: 'Refuse a picture with more points, default 2000000',
+      },
       all: ALL_FLAG,
       force: {
         type: 'boolean',

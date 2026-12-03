@@ -167,7 +167,7 @@ export async function overlap(input: CommandInput): Promise<string> {
   // shown in two views is matched by its family.
   const families = familiesOf(
     [...d.blocks.values()]
-      .filter((b) => !b.anonymous && !b.external && !b.layout)
+      .filter((b) => !b.anonymous && !b.layout)
       .map((b) => b.name),
   );
   const nameOf = (block: string) => families.get(block)?.family ?? block;
@@ -326,8 +326,8 @@ export async function overlap(input: CommandInput): Promise<string> {
     shift_basis: basis,
     tolerance: `${round(tolerance, 6)} drawing units for lines, ${round(insertTolerance, 6)} for inserts`,
     lengths: `metres, from ${units.name} (${units.basis === 'file' ? 'stated by the file' : 'given'})`,
-    ...([...insertsA, ...insertsB].some((i) =>
-      families.has(i.e.block as string),
+    ...([...insertsA, ...insertsB].some(
+      (i) => families.get(i.e.block as string)?.view,
     )
       ? {
           blocks_by:

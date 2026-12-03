@@ -500,8 +500,11 @@ export interface Box {
   y1: number;
 }
 
-/** The part of a segment inside a box, in XY, as fractions of its length. */
-function clipFraction(a: P3, b: P3, box: Box): number {
+/**
+ * The part of a segment inside a box, in XY, as the range of its parameter
+ * from a (0) to b (1), by Liang-Barsky; null when no part is inside.
+ */
+export function clipRange(a: P3, b: P3, box: Box): [number, number] | null {
   let t0 = 0;
   let t1 = 1;
   const dx = b[0] - a[0];
@@ -514,19 +517,25 @@ function clipFraction(a: P3, b: P3, box: Box): number {
   ];
   for (const [p, q] of checks) {
     if (p === 0) {
-      if (q < 0) return 0;
+      if (q < 0) return null;
     } else {
       const r = q / p;
       if (p < 0) {
-        if (r > t1) return 0;
+        if (r > t1) return null;
         if (r > t0) t0 = r;
       } else {
-        if (r < t0) return 0;
+        if (r < t0) return null;
         if (r < t1) t1 = r;
       }
     }
   }
-  return Math.max(0, t1 - t0);
+  return t1 >= t0 ? [t0, t1] : null;
+}
+
+/** The part of a segment inside a box, in XY, as fractions of its length. */
+function clipFraction(a: P3, b: P3, box: Box): number {
+  const r = clipRange(a, b, box);
+  return r ? r[1] - r[0] : 0;
 }
 
 /** The length of a primitive inside a box (XY), or its whole length without one. */
