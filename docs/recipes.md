@@ -118,3 +118,5 @@ An edit is refused with `would_lose` when the drawing holds anything the writer 
 ```sh
 cad-axi convert plan.dwg --out plan-2013.dwg --as 2013
 ```
+
+If a DWG returns `encrypted`, ask for a copy saved without password protection. This verdict uses the security flags in the R2004 and later DWG header.
