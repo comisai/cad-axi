@@ -38,7 +38,11 @@ before(async () => {
 describe('recipes', () => {
   it('finds the recipes', () => {
     assert.ok(commands.length >= 14, `${commands.length} commands`);
-    assert.deepEqual(json.map((j) => j[0]).sort(), ['markup.json', 'ops.json']);
+    assert.deepEqual(json.map((j) => j[0]).sort(), [
+      'layer.json',
+      'markup.json',
+      'ops.json',
+    ]);
   });
   for (const line of commands)
     it(line, async () => {

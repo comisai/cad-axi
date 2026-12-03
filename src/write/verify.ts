@@ -5,7 +5,7 @@
 
 import { changes } from '../commands/compare.ts';
 import { AxiError } from '../errors.ts';
-import type { Drawing, Entity, P3 } from '../model/drawing.ts';
+import type { Drawing, Entity, ObjectCount, P3 } from '../model/drawing.ts';
 import type { Op, Spec, SpecEntity } from './schema.ts';
 
 const TOL = 1e-6;
@@ -206,6 +206,10 @@ export interface EditCheck {
   changed: number;
   deleted: number;
   added: number;
+  /** Default objects a DXF copy leaves out, which CAD programs make again. */
+  defaults_left_out?: number;
+  /** Layers whose colour, linetype or state set_layer_props changed. */
+  layers_changed?: number;
 }
 
 /** An entity's place: its start, centre or insert point. */
@@ -323,21 +327,47 @@ export function verifyEdit(
     if (c.instances > 0 && (!got || (counted && got.instances < c.instances)))
       problems.census++;
   }
+  // The DXF writer leaves out the default materials and the standard
+  // dictionaries that hold nothing else, and a reader may make some of them
+  // again: a DXF copy is judged by the objects that are not defaults.
+  const dxf = out.header.format === 'dxf';
+  let leftOut = 0;
   for (const o of source.objects) {
     const got = out.objects.find((x) => x.name === o.name);
-    if (!got || got.count < o.count) problems.census++;
+    const count = got?.count ?? 0;
+    const own = (x: ObjectCount | undefined) =>
+      (x?.count ?? 0) - (x?.defaults ?? 0);
+    if (dxf ? own(got) < own(o) : count < o.count) problems.census++;
+    else if (count < o.count) leftOut += o.count - count;
   }
+  // Every layer keeps its colour, linetype and state, unless set_layer_props
+  // named it: then it has exactly the values asked for.
   const layers = new Map(out.layers.map((l) => [l.name, l]));
+  const props = new Map(
+    ops.filter((o) => o.op === 'set_layer_props').map((o) => [o.name, o]),
+  );
+  let layersChanged = 0;
   for (const l of source.layers) {
     const got = layers.get(l.name);
-    if (
-      !got ||
-      got.color !== l.color ||
-      got.frozen !== l.frozen ||
-      got.on !== l.on ||
-      got.locked !== l.locked
-    )
+    const op = props.get(l.name);
+    if (!got) {
       problems.census++;
+      continue;
+    }
+    const want = {
+      color: op?.color ?? l.color,
+      linetype: op?.linetype ?? l.linetype,
+      on: op?.on ?? l.on,
+    };
+    const same =
+      got.color === want.color &&
+      got.linetype.toLowerCase() === want.linetype.toLowerCase() &&
+      got.on === want.on &&
+      got.frozen === l.frozen &&
+      got.locked === l.locked;
+    if (same && op) layersChanged++;
+    else if (!same && op) problems.wrong++;
+    else if (!same) problems.census++;
   }
   for (const [name, b] of source.blocks) {
     const got = out.blocks.get(name);
@@ -349,5 +379,12 @@ export function verifyEdit(
       `The written drawing did not match: ${problems.lost} entities lost, ${problems.changed} changed that no operation named, ${problems.wrong} operations not carried out as asked, ${problems.census} tables, blocks, classes or object types lost.`,
       problems,
     );
-  return { kept, changed: changedOk, deleted, added: added.length };
+  return {
+    kept,
+    changed: changedOk,
+    deleted,
+    added: added.length,
+    ...(leftOut ? { defaults_left_out: leftOut } : {}),
+    ...(props.size ? { layers_changed: layersChanged } : {}),
+  };
 }

@@ -28,6 +28,7 @@ const RECORD_TYPES = new Set([
   'kind',
   'class',
   'object',
+  'note',
   'end',
   'error',
 ]);

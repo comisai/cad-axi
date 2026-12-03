@@ -19,6 +19,7 @@ import {
   deadlineOf,
   load,
   MAX_BYTES,
+  readNotes,
   readPath,
   sniff,
   str,
@@ -163,6 +164,11 @@ export async function info(input: CommandInput): Promise<string> {
   const off = d.layers.filter((l) => !l.on && !l.frozen).length;
   const vertical = verticalClasses(d);
   const pf = preflight(d);
+  // What a DXF copy would drop on top of that: `convert` names it too.
+  const dxfOnly = preflight(d, 'dxf').dxfOnly;
+  const dxfNote = dxfOnly.length
+    ? `. A DXF copy would also drop its own materials: ${dxfOnly.map((l) => `${l.name} (${l.count})`).join(', ')}`
+    : '';
   const pre2007 = d.header.version < 'AC1021';
   const full = input.values.full === true;
   const views = viewportsOf(d);
@@ -243,8 +249,9 @@ export async function info(input: CommandInput): Promise<string> {
           )}); no open engine reads them: ask for a copy saved with "Export to AutoCAD"`
       : null,
     editable: pf.editable ? 'yes' : 'no',
-    editable_reason: pf.reason,
+    editable_reason: `${pf.reason}${dxfNote}`,
     read_warnings: d.end.errors + d.end.warnings || null,
+    ...(full ? readNotes(d) : {}),
   };
   if (full && pairs.length)
     doc.overlaid_viewports = pairs.slice(0, 100).map((p) =>
@@ -272,7 +279,9 @@ export async function info(input: CommandInput): Promise<string> {
       ? 'Run `cad-axi info <file> --full` for the model box each viewport shows and the viewports that print on the same place'
       : pairs.length
         ? 'Run `cad-axi overlap <file> --region <A> --region <B>` to net two views that print on the same place'
-        : 'Run `cad-axi texts <file>` for the text on the drawing',
+        : doc.read_warnings && !full
+          ? 'Run `cad-axi info <file> --full` to read the warnings'
+          : 'Run `cad-axi texts <file>` for the text on the drawing',
   ];
   if (units.metres === null)
     help.push('Run `cad-axi measure <file> --units mm` once you know the unit');

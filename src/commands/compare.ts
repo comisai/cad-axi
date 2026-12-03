@@ -23,6 +23,7 @@ import {
   load,
   pickLayer,
   positiveInt,
+  readNotes,
   regionOf,
   resolvePath,
   save,
@@ -323,6 +324,7 @@ export async function diff(input: CommandInput): Promise<string> {
       ? `${dd.added.length} added, ${dd.removed.length} removed, ${dd.changed.length} changed${each ? '' : ` on ${rows.length} layers`}`
       : 'no differences: every entity matches by handle, kind, layer, geometry and text',
     head: { a: a.name, b: b.name, ...(saved ? { saved } : {}) },
+    savedRows: total,
     rows: shown,
     columns,
     help: total
@@ -413,6 +415,15 @@ export async function check(input: CommandInput): Promise<CommandResult> {
     `${d.end.errors} errors, ${d.end.warnings} warnings while reading`,
   );
   const failed = checks.filter((c) => c.result === 'fail').length;
+  const full = input.values.full === true;
+  const help = failed
+    ? [
+        'Open the drawing in its CAD program and run AUDIT',
+        'Run `cad-axi info <file>` for what it holds',
+      ]
+    : ['Run `cad-axi info <file>` for what it holds'];
+  if (d.notes.length && !full)
+    help.push('Run `cad-axi check <file> --full` to read the warnings');
   const output = recordOutput(
     {
       file: name,
@@ -420,15 +431,11 @@ export async function check(input: CommandInput): Promise<CommandResult> {
         ? `${failed} of ${checks.length} checks failed`
         : `all ${checks.length} checks pass`,
       checks,
+      ...(full ? readNotes(d) : {}),
     },
-    input.values.full === true,
+    full,
     '`cad-axi check <file>`',
-    failed
-      ? [
-          'Open the drawing in its CAD program and run AUDIT',
-          'Run `cad-axi info <file>` for what it holds',
-        ]
-      : ['Run `cad-axi info <file>` for what it holds'],
+    help,
   );
   return { output, exitCode: failed ? 1 : 0 };
 }

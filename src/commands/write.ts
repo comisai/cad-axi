@@ -28,7 +28,12 @@ import {
   type Spec,
   type Targets,
 } from '../write/schema.ts';
-import { mtextValue, verifyCreate, verifyEdit } from '../write/verify.ts';
+import {
+  type EditCheck,
+  mtextValue,
+  verifyCreate,
+  verifyEdit,
+} from '../write/verify.ts';
 import { deadlineOf, load, readPath, resolvePath, str } from './common.ts';
 import { verticalClasses } from './info.ts';
 
@@ -343,15 +348,22 @@ function refuse(d: Drawing, format: 'dwg' | 'dxf'): void {
   const pf = preflight(d, format);
   if (pf.editable) return;
   const vertical = verticalClasses(d).length > 0;
+  const named = (list: typeof pf.losses) =>
+    list
+      .slice(0, 6)
+      .map((l) => `${l.name} x${l.count}`)
+      .join(', ');
+  // `losses` counts the same kinds `info` does; what only DXF drops is apart.
+  const first = pf.losses.length ? pf.losses : pf.dxfOnly;
   throw new AxiError(
     'would_lose',
     `The drawing cannot be re-saved without loss: ${pf.reason}.${vertical ? ' It holds objects from AutoCAD Architecture, MEP or similar.' : ''}`,
     {
-      losses: pf.losses.length,
-      first: pf.losses
-        .slice(0, 6)
-        .map((l) => `${l.name} x${l.count}`)
-        .join(', '),
+      losses: first.length,
+      first: named(first),
+      ...(pf.losses.length && pf.dxfOnly.length
+        ? { dxf_only: named(pf.dxfOnly) }
+        : {}),
     },
   );
 }
@@ -375,6 +387,13 @@ function externalsNote(d: Drawing): string | null {
   const images = d.externals.length;
   if (!xrefs && !images) return null;
   return `the copy keeps the source's ${xrefs} external references and ${images} images or underlays, which point to other files your CAD program may open`;
+}
+
+function defaultsNote(source: Drawing, result: EditCheck): string | null {
+  if (!result.defaults_left_out) return null;
+  const materials =
+    source.objects.find((o) => o.name === 'MATERIAL')?.defaults ?? 0;
+  return `the DXF leaves out ${result.defaults_left_out} default objects${materials ? ` (the ${materials} default materials Global, ByLayer and ByBlock, and empty standard dictionaries)` : ' (empty standard dictionaries)'}; CAD programs make them again when they open it`;
 }
 
 async function editLike(
@@ -460,7 +479,9 @@ async function editLike(
         ]),
       (written, added) => verifyEdit(source, written, sending, added),
     );
-    const note = externalsNote(source);
+    const notes = [externalsNote(source), defaultsNote(source, result)].filter(
+      (n): n is string => n !== null,
+    );
     return recordOutput(
       {
         written: t.name,
@@ -470,13 +491,16 @@ async function editLike(
         bytes,
         sha256,
         operations: checked.length,
+        ...(result.layers_changed !== undefined
+          ? { layers_changed: result.layers_changed }
+          : {}),
         entities_changed: result.changed,
         entities_deleted: result.deleted,
         entities_added: result.added,
         entities_kept: result.kept,
         checked:
           'read again by a fresh engine process and compared with the source, entity by entity: every untouched entity matches, every operation is carried out, nothing is lost',
-        warnings: warnings(t.version, note ? [note] : []),
+        warnings: warnings(t.version, notes),
       },
       false,
       ops === null ? '`cad-axi edit`' : '`cad-axi convert`',

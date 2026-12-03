@@ -21,6 +21,7 @@ import {
   spaceNames,
 } from '../model/drawing.ts';
 import type { Box } from '../model/geometry.ts';
+import type { Row } from '../output/views.ts';
 
 /** The default input cap, and the most --max-bytes allows. */
 export const MAX_BYTES = 64 * 1024 * 1024;
@@ -251,12 +252,40 @@ export async function readPath(
   const args = ['read', path, '--max-bytes', String(maxBytes)];
   if (entities === true) args.push('--entities');
   if (entities === 'units') args.push('--unit-evidence');
-  await runEngine(args, {
-    deadline: deadlineOf(io),
-    now: () => io.now().getTime(),
-    onRecord: (r) => reduce(drawing, r),
-  });
+  try {
+    await runEngine(args, {
+      deadline: deadlineOf(io),
+      now: () => io.now().getTime(),
+      onRecord: (r) => reduce(drawing, r),
+    });
+  } catch (error) {
+    // A file named as a drawing that does not start like one is a broken
+    // copy of a drawing, not some other kind of file.
+    const named = /\.(dwg|dxf)$/i.exec(path)?.[1]?.toUpperCase();
+    if (named && error instanceof AxiError && error.code === 'not_cad')
+      throw new AxiError(
+        'damaged',
+        `The file does not start like a ${named} drawing: its first bytes are missing or changed. Ask for the file again.`,
+      );
+    throw error;
+  }
   return drawing;
+}
+
+/**
+ * What the engine said while reading, for --full: the first distinct
+ * messages with how often each came, and how many more there were.
+ */
+export function readNotes(d: Drawing): Row {
+  if (!d.notes.length) return {};
+  return {
+    read_notes: d.notes.map((n) => ({
+      level: n.level,
+      count: n.count,
+      text: n.text,
+    })),
+    ...(d.end.notes_more ? { read_notes_more: d.end.notes_more } : {}),
+  };
 }
 
 /** The block records a command reads, from --space. */
