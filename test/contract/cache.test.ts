@@ -145,6 +145,17 @@ describe('a drawing already read is reused', () => {
       ['query', 'large.dxf', '--type', 'INSERT'],
       ['measure', 'large.dxf'],
       ['runs', 'large.dxf', '--layer', 'PIPE-CL'],
+      ['texts', 'large.dxf', '--lines'],
+      ['measure', 'large.dxf', '--by', 'size', '--layer', 'PIPE-CL'],
+      [
+        'runs',
+        'large.dxf',
+        '--layer',
+        'PIPE-CL',
+        '--region',
+        '0,0,7000,7000',
+        '--full',
+      ],
       ['area', 'large.dxf'],
       ['check', 'large.dxf'],
       [

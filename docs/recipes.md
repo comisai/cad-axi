@@ -56,6 +56,8 @@ cad-axi measure plan.dwg --by size --layer SAN --layer RAIN --layer F --layer CW
 cad-axi runs plan.dwg --layer F --layer CW
 ```
 
+A tag set away from its pipe sizes it through a leader line on the tag's layer; those rows read `label (leader)`. Measure the centre-line layer where a pipe is drawn by its two edges and a centre line.
+
 A label with a system code, such as `F-Ø3"`, sizes only runs of the group with that code. A label as close to two groups' runs sizes neither. An unlabelled run stays unsized: read it on the drawing; never guess.
 
 ## Systems that span several layers
@@ -71,6 +73,14 @@ cad-axi texts plan.dwg --match "%%c|Ø"
 cad-axi blocks plan.dwg
 cad-axi query plan.dwg --block HEAD --limit 3
 ```
+
+Some programs write a tag in pieces: `Ø`, `160`, `-`, `1.0`, `%`. Read them joined, one row per line, with the handles of the pieces:
+
+```sh
+cad-axi texts plan.dwg --lines --match "Ø ?160"
+```
+
+`measure --by size` and `runs` join the pieces the same way before they read a size, and say how many they joined in `joined`.
 
 Text is shown decoded, with MTEXT codes removed. Use `--full` to see the raw text alongside the `keyboard` or `dos-hebrew` decoding rule when one applies.
 

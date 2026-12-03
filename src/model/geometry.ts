@@ -575,10 +575,19 @@ export function inBox(box: Box, x: number, y: number): boolean {
   return x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
 }
 
-/** Distance in XY from a point to a primitive. */
-export function distanceTo(p: Prim, x: number, y: number): number {
+/**
+ * The point of a primitive nearest a point in XY, its distance, and the
+ * direction the primitive runs there, as an angle in XY.
+ */
+export function nearestOn(
+  p: Prim,
+  x: number,
+  y: number,
+): { at: P3; distance: number; direction: number } {
   const pts = p.t === 'seg' ? [p.a, p.b] : primPoints(p, 360);
   let best = Number.POSITIVE_INFINITY;
+  let at: P3 = pts[0] as P3;
+  let direction = 0;
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i] as P3;
     const b = pts[i + 1] as P3;
@@ -588,10 +597,20 @@ export function distanceTo(p: Prim, x: number, y: number): number {
     const t = len2
       ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2))
       : 0;
-    const d = Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y);
-    if (d < best) best = d;
+    const q: P3 = [a[0] + t * dx, a[1] + t * dy, a[2] + t * (b[2] - a[2])];
+    const d = Math.hypot(q[0] - x, q[1] - y);
+    if (d < best) {
+      best = d;
+      at = q;
+      direction = Math.atan2(dy, dx);
+    }
   }
-  return best;
+  return { at, distance: best, direction };
+}
+
+/** Distance in XY from a point to a primitive. */
+export function distanceTo(p: Prim, x: number, y: number): number {
+  return nearestOn(p, x, y).distance;
 }
 
 /** The direction of a primitive nearest a point, as an angle in XY. */
