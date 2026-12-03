@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import type { Entity, P3 } from '../../src/model/drawing.ts';
+import { familiesOf } from '../../src/model/families.ts';
 import {
   apply,
   conicLength,
@@ -324,5 +325,39 @@ describe('sizes and units', () => {
       readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
     ) as { version: string };
     assert.equal(VERSION, pkg.version);
+  });
+
+  it('groups block names by family when many share a view suffix', () => {
+    const filler = (view: string) =>
+      Array.from({ length: 20 }, (_, i) => `Filler ${i}-${100 + i}-${view}`);
+    const names = [
+      'Drain - Type A-1001-PLAN-L2',
+      'Drain - Type A-V22-PLAN-L2',
+      'Heater - Model 20 - 3A-5550001-PLAN-L2',
+      'Duct-50-Bend-4417-PLAN-L2',
+      'Drain - Type A-1001-\u05e7\u05d5\u05de\u05d4',
+      'Lonely-77-ELSEWHERE',
+      'Plain block',
+      ...filler('PLAN-L2'),
+      ...filler('\u05e7\u05d5\u05de\u05d4'),
+    ];
+    const f = familiesOf(names);
+    assert.deepEqual(f.get('Drain - Type A-1001-PLAN-L2'), {
+      family: 'Drain - Type A',
+      view: 'PLAN-L2',
+    });
+    assert.equal(f.get('Drain - Type A-V22-PLAN-L2')?.family, 'Drain - Type A');
+    assert.equal(
+      f.get('Heater - Model 20 - 3A-5550001-PLAN-L2')?.family,
+      'Heater - Model 20 - 3A',
+    );
+    assert.equal(f.get('Duct-50-Bend-4417-PLAN-L2')?.family, 'Duct-50-Bend');
+    assert.equal(
+      f.get('Drain - Type A-1001-\u05e7\u05d5\u05de\u05d4')?.view,
+      '\u05e7\u05d5\u05de\u05d4',
+    );
+    assert.equal(f.has('Lonely-77-ELSEWHERE'), false);
+    assert.equal(f.has('Plain block'), false);
+    assert.equal(familiesOf(names.slice(0, 7)).size, 0);
   });
 });

@@ -265,15 +265,15 @@ export async function info(input: CommandInput): Promise<string> {
         Number.POSITIVE_INFINITY,
       ),
     );
+  // Three hints at most: a sheet of views points at its views first.
   const help = [
     'Run `cad-axi layers <file>` for layers with entity counts and lengths',
-    'Run `cad-axi texts <file>` for the text on the drawing',
+    modelViews.length && !full
+      ? 'Run `cad-axi info <file> --full` for the model box each viewport shows and the viewports that print on the same place'
+      : pairs.length
+        ? 'Run `cad-axi overlap <file> --region <A> --region <B>` to net two views that print on the same place'
+        : 'Run `cad-axi texts <file>` for the text on the drawing',
   ];
-  if (modelViews.length && !full)
-    help.push(
-      'Run `cad-axi info <file> --full` for the model box each viewport shows and the viewports that print on the same place',
-    );
-
   if (units.metres === null)
     help.push('Run `cad-axi measure <file> --units mm` once you know the unit');
   else help.push('Run `cad-axi measure <file>` for lengths by layer');

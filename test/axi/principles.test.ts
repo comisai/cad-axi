@@ -58,6 +58,7 @@ const ERRORS: string[][] = [
   ['layers', 'plan.dwg', '--bogus'],
   ['frobnicate'],
   ['measure', 'plan.dwg', '--layer', 'NOPE'],
+  ['overlap', 'plan.dwg', '--region', '0,0,1,1'],
   ['info', 'notes.txt'],
   ['create', '--spec', 'spec.json', '--out', 'plan.dwg'],
   ['edit', 'plan.dwg', '--ops', 'missing.json', '--out', 'x.dwg'],
