@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Size labels that a program wrote in pieces on one baseline, such as `Ø`, `160`, `-`, `1.0` and `%`, are joined into one line before `measure --by size` and `runs` read their size. Pieces join when they share layer, block, rotation and height, lie within 0.6 text heights of the baseline and sit at most 2.5 text heights apart along it. Repeated texts at the same point count once. Two pieces that each state a size stay two labels. The result head says how many pieces were joined, in `joined`.
+- `texts --lines` prints one row per joined line, with `text`, `at`, `height`, `parts` and the `handles` of its pieces, in visual order. `--match` then searches the joined text. Without `--lines`, `texts` is unchanged.
+- `runs --full` adds `label_parts`, and `runs --save` adds `label_parts`: the handles of the texts each run's labels were joined from.
+
 ## 0.2.2
 
 - `area` returns an `areas` row for each visible closed polyline or circle, with columns `h`, `layer`, `kind`, `insert` and `area_m2`. Each row measures world XY area in square metres, including curved edges and block transforms. Holes and overlapping outlines have separate rows. Use `--all` to include hidden outlines.

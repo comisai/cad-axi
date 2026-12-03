@@ -4,6 +4,7 @@ import type { CommandInput } from '../cli/table.ts';
 import { usage } from '../errors.ts';
 import type { Drawing } from '../model/drawing.ts';
 import type { Box } from '../model/geometry.ts';
+import { joinLines, type Lines } from '../model/lines.ts';
 import { collectTexts } from '../model/texts.ts';
 import { metres, needMetres, unitsOf } from '../model/units.ts';
 import { listOutput, type Row } from '../output/views.ts';
@@ -14,7 +15,7 @@ import {
   piecesOf,
 } from '../takeoff/lengths.ts';
 import { findRuns, type Run } from '../takeoff/runs.ts';
-import { sizeLabels, sizeRuns } from '../takeoff/sizes.ts';
+import { sizeLabels, sizeOf, sizeRuns } from '../takeoff/sizes.ts';
 import {
   at,
   list,
@@ -133,17 +134,13 @@ function runsOf(
     .filter(([name]) => !layerSet.has(name))
     .map(([name, list]) => ({ name: `${RIVAL}${name}`, pieces: list }));
   const found = findRuns([...byGroup, ...rivals], gap, spatial);
-  const labels = sizeLabels(
-    collectTexts(d, owners)
-      .filter((t) => !t.hidden || all)
-      .map((t) => ({
-        text: t.text,
-        at: t.at,
-        height: t.height,
-        rotation: t.rotation,
-        h: t.h,
-      })),
+  // Labels some programs write in pieces are joined into lines first. Two
+  // pieces that each state a size stay apart: they are two labels.
+  const lines = joinLines(
+    collectTexts(d, owners).filter((t) => (!t.hidden || all) && t.text !== ''),
+    { apart: (line, piece) => sizeOf(line) !== null && sizeOf(piece) !== null },
   );
+  const labels = sizeLabels(lines.lines);
   const sized = sizeRuns(found, labels, reach);
   const asked = (run: { group: string }) => !run.group.startsWith(RIVAL);
   const elsewhere = sized.placement.onRun.filter(
@@ -157,7 +154,21 @@ function runsOf(
     placed: sized.placement.placed - elsewhere,
     elsewhere,
   };
-  return { runs, placement, hidden, elevation };
+  return { runs, placement, hidden, elevation, joined: joinedNote(lines) };
+}
+
+/** A note when texts were joined into lines, or null. */
+function joinedNote(lines: Lines): string | null {
+  const made = lines.lines.filter((l) => l.parts > 1).length;
+  const notes = [
+    made ? `${lines.joined} text pieces joined into ${made} label lines` : '',
+    lines.duplicates
+      ? `${lines.duplicates} repeated texts at the same point counted once`
+      : '',
+  ].filter(Boolean);
+  return notes.length
+    ? `${notes.join('; ')}. Run \`cad-axi texts <file> --lines\` to read them`
+    : null;
 }
 
 /** Marks the group of a layer that was not asked for: it only competes. */
@@ -243,6 +254,7 @@ export async function measure(input: CommandInput): Promise<string> {
         ...geometry,
         reach: `${reach} text heights`,
         labels: `${r.placement.placed} sized these runs, ${r.placement.shared.length} sat as close to runs of two layers and sized neither, ${r.placement.elsewhere} belong to runs of other layers, ${r.placement.missed.length} with no run in reach`,
+        ...(r.joined ? { joined: r.joined } : {}),
         ...(r.hidden.entities
           ? {
               left_out: `${metres(r.hidden.length * factor)} m on layers that are off or frozen; --all includes them`,
@@ -399,6 +411,7 @@ export async function runs(input: CommandInput): Promise<string> {
           pieces: run.pieces.length,
           in_blocks: metres(run.inBlocks * factor),
           labels: run.labels.join(' | ') || null,
+          label_parts: run.parts.join(',') || null,
         }
       : {}),
   }));
@@ -416,6 +429,7 @@ export async function runs(input: CommandInput): Promise<string> {
       size: run.size,
       basis: run.basis,
       labels: run.labels,
+      label_parts: run.parts,
       ends: run.ends,
       handles: run.pieces.map((p) => p.item.e.h),
     })),
@@ -431,6 +445,7 @@ export async function runs(input: CommandInput): Promise<string> {
       ...geometry,
       gap: `${round(gap, 6)} drawing units`,
       reach: `${reach} text heights`,
+      ...(r.joined ? { joined: r.joined } : {}),
       ...(r.hidden.entities
         ? {
             left_out: `${r.hidden.entities} entities on layers that are off or frozen; --all includes them`,
@@ -449,6 +464,7 @@ export async function runs(input: CommandInput): Promise<string> {
           'pieces',
           'in_blocks',
           'labels',
+          'label_parts',
         ]
       : ['run', 'group', 'length', 'size', 'ends'],
     help: kept.length

@@ -17,6 +17,7 @@ import {
   polylinePoint,
   primLength,
 } from '../model/geometry.ts';
+import { joinLines } from '../model/lines.ts';
 import { collectTexts, type TextItem } from '../model/texts.ts';
 import { insertScale, viewportScale } from '../model/unit-evidence.ts';
 import { metres, unitsOf } from '../model/units.ts';
@@ -211,7 +212,7 @@ export async function texts(input: CommandInput): Promise<string> {
     list(input.values, 'layer').map((l) => pickLayer(d, l)),
   );
   const match = matcher(input);
-  const items = collectTexts(d, owners).filter(
+  const placed = collectTexts(d, owners).filter(
     (t) =>
       (!wanted.size || wanted.has(t.layer)) &&
       (!region ||
@@ -219,11 +220,15 @@ export async function texts(input: CommandInput): Promise<string> {
           t.at[0] <= region.x1 &&
           t.at[1] >= region.y0 &&
           t.at[1] <= region.y1)) &&
-      (!match || match.test(t.text) || match.test(t.raw)) &&
       t.text !== '',
   );
   const full = input.values.full === true;
   const limit = positiveInt(input.values, 'limit', 20);
+  if (input.values.lines === true)
+    return textLines(input, space, placed, match, { full, limit });
+  const items = placed.filter(
+    (t) => !match || match.test(t.text) || match.test(t.raw),
+  );
   const shown = full ? items : items.slice(0, limit);
   const styles = new Map(d.styles.map((s) => [s.name, s]));
   const row = (t: TextItem): Row => ({
@@ -297,6 +302,75 @@ export async function texts(input: CommandInput): Promise<string> {
           'Run `cad-axi texts <file> --space all` to include paper space layouts',
           'Run `cad-axi texts <file>` without filters for every text',
         ],
+    full,
+    narrower: '--layer, --match, --region or --limit',
+  });
+}
+
+/** `texts --lines`: the texts joined into the lines a person reads. */
+function textLines(
+  input: CommandInput,
+  space: string,
+  placed: readonly TextItem[],
+  match: RegExp | null,
+  options: { full: boolean; limit: number },
+): string {
+  const { full, limit } = options;
+  const joined = joinLines(placed);
+  const lines = joined.lines.filter((l) => !match || match.test(l.text));
+  const shown = full ? lines : lines.slice(0, limit);
+  const saved = save(input.io, str(input.values, 'save'), {
+    lines: lines.map((l) => ({
+      text: l.text,
+      layer: l.layer,
+      block: l.block,
+      at: l.at,
+      height: l.height,
+      rotation: l.rotation,
+      parts: l.parts,
+      handles: l.handles,
+    })),
+  });
+  const pieces = lines.filter((l) => l.parts > 1);
+  return listOutput({
+    key: 'lines',
+    summary: lines.length
+      ? `${shown.length} of ${lines.length} lines`
+      : '0 lines match',
+    head: {
+      space,
+      joined: `${joined.joined} texts joined into ${joined.lines.filter((l) => l.parts > 1).length} lines; texts on one baseline with the same layer, block, rotation and height, at most 2.5 text heights apart`,
+      ...(pieces.length
+        ? {
+            order:
+              'pieces left to right along the text, as drawn; right-to-left words read in drawn order',
+          }
+        : {}),
+      ...(joined.duplicates
+        ? {
+            duplicates: `${joined.duplicates} repeated texts at the same point counted once`,
+          }
+        : {}),
+      ...(saved ? { saved } : {}),
+    },
+    rows: shown.map((l) => ({
+      layer: l.layer,
+      text: l.text,
+      at: at(l.at),
+      height: round(l.height, 3),
+      parts: l.parts,
+      handles: l.handles.join(','),
+      ...(full ? { block: l.block } : {}),
+    })),
+    columns: full
+      ? ['layer', 'text', 'at', 'height', 'parts', 'handles', 'block']
+      : ['layer', 'text', 'at', 'height', 'parts', 'handles'],
+    help: lines.length
+      ? [
+          'Run `cad-axi texts <file> --lines --match <regex>` to find one label',
+          'Run `cad-axi query <file> --handle <h>` for one piece',
+        ]
+      : ['Run `cad-axi texts <file> --lines` without filters for every line'],
     full,
     narrower: '--layer, --match, --region or --limit',
   });

@@ -194,7 +194,7 @@ Streaming keeps the front end's memory bounded. It reduces records as they arriv
 | `info <file>` | What does this file hold? Version (code and release), declared insertion units and dimension, viewport and reference scale evidence, extents, layouts, entity counts by kind, code page, password flag, external references with filenames and host-relative folders where known, images and data links, opaque classes, and an `editable` verdict with its reason |
 | `layers <file>` | Name, state (on, off, frozen, locked), colour, linetype, entity count and total length |
 | `blocks <file>` | Block definitions with insert counts and attribute tags |
-| `texts <file>` | TEXT, MTEXT and attribute values with handle, layer and position. `--layer`, `--match`, `--region` |
+| `texts <file>` | TEXT, MTEXT and attribute values with handle, layer and position. `--layer`, `--match`, `--region`. `--lines` joins texts written in pieces on one baseline into lines, with the handles of their pieces |
 | `query <file>` | Entities by `--type`, `--layer`, `--block`, `--region` or `--handle`, with X/Y/Z scales for inserts. The source of every handle an edit names. `--count` totals INSERT entities per named block and region |
 | `measure <file>` | Length by layer, linetype or colour, or by caller-named groups (`--group name=LAYER+LAYER`), with the part inside block inserts shown apart |
 | `runs <file> --layer …` | Connected runs, joined end to end, with the size labels beside them |
@@ -251,6 +251,7 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 
 `runs` and `measure --by size` port `drawing-axi`'s run and size rules:
 - Entities on the chosen layers are joined end to end within a gap in XY, or in XYZ with `--3d`. A junction ends a run.
+- Some programs write one label as several texts on one baseline: `Ø`, `160`, `-`, `1.0`, `%` and a system name. Before sizes are read, texts that share layer, block, rotation (within 0.01 rad) and height (within 5 %) are joined into lines. Each piece lies within 0.6 text heights of the line's baseline and at most 2.5 text heights after the previous piece, using the estimated text width. Pieces keep their visual order, left to right along the text. The same text on the same layer within 1 drawing unit of another counts once. Two pieces that each state a size stay two labels. A wrong join loses a label, because a line with more than one Ø is a legend line; it never invents one. `texts --lines` shows the same lines.
 - A size label (TEXT, MTEXT or an attribute) sizes the run it is written along, within a reach. In a PDF the reach is in millimetres on paper. In a DWG it is a multiple of the label's text height, which tracks the plotted size without knowing the plot scale. The default is to be tuned on real drawings and printed with every result.
 - A label with a system code sizes only runs in that code's group. A label that fits runs of two layers about equally sizes neither and is counted as shared. Runs on every visible layer compete for a label, not only the layers asked for, so the answer does not depend on which layers a command names.
 - An unlabelled run stays unsized. The tool never guesses a size.

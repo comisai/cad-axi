@@ -56,6 +56,14 @@ cad-axi blocks plan.dwg
 cad-axi query plan.dwg --block HEAD --limit 3
 ```
 
+Some programs write a tag in pieces: `Ø`, `160`, `-`, `1.0`, `%`. Read them joined, one row per line, with the handles of the pieces:
+
+```sh
+cad-axi texts plan.dwg --lines --match "Ø ?160"
+```
+
+`measure --by size` and `runs` join the pieces the same way before they read a size, and say how many they joined in `joined`.
+
 Text is shown decoded, with MTEXT codes removed. Use `--full` to see the raw text alongside the `keyboard` or `dos-hebrew` decoding rule when one applies.
 
 ## Count several blocks in one read

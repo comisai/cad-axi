@@ -136,6 +136,11 @@ export const COMMANDS: readonly CommandSpec[] = [
       layer: LAYER_FLAG,
       match: MATCH,
       region: REGION_FLAG,
+      lines: {
+        type: 'boolean',
+        summary:
+          'Join texts written in pieces on one baseline into lines, with the handles of their pieces',
+      },
       space: {
         ...SPACE_FLAG,
         summary: 'Model space, the default, a layout by name, or all',

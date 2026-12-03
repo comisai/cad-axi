@@ -10,6 +10,7 @@
 
 import type { P3 } from '../model/drawing.ts';
 import { directionNear, distanceTo, type Prim } from '../model/geometry.ts';
+import { textWidth } from '../model/lines.ts';
 import type { Run } from './runs.ts';
 import { indexRuns } from './size-index.ts';
 
@@ -48,16 +49,28 @@ export interface SizeLabel {
   height: number;
   /** Direction of the text, radians. */
   rotation: number;
+  /** Where the label starts and how far it runs along its direction. */
+  at: P3;
+  width: number;
+  layer: string | null;
+  /** The handle of the first text. */
   h: string;
+  /** The handles of every text the label was joined from. */
+  parts: string[];
 }
 
 export interface LabelInput {
   text: string;
+  /** MTEXT and attributes are placed by their corner; TEXT by its baseline start. */
   at: P3;
   height: number;
   rotation: number;
-  h: string;
-  /** MTEXT and attributes are placed by their corner; TEXT by its baseline start. */
+  /** One text's handle; a joined line gives `handles` instead. */
+  h?: string;
+  handles?: readonly string[];
+  /** The estimated width of a joined line; one text's is estimated here. */
+  width?: number;
+  layer?: string;
 }
 
 export function sizeLabels(texts: readonly LabelInput[]): SizeLabel[] {
@@ -70,7 +83,7 @@ export function sizeLabels(texts: readonly LabelInput[]): SizeLabel[] {
     const prefix = PREFIX.exec(t.text.trim());
     // The middle of a one-line label: half its estimated width along the
     // text, half its height across it.
-    const width = [...t.text.trim()].length * t.height * 0.7;
+    const width = t.width ?? textWidth(t.text, t.height);
     const cx =
       t.at[0] +
       Math.cos(t.rotation) * (width / 2) -
@@ -79,6 +92,7 @@ export function sizeLabels(texts: readonly LabelInput[]): SizeLabel[] {
       t.at[1] +
       Math.sin(t.rotation) * (width / 2) +
       Math.cos(t.rotation) * (t.height / 2);
+    const parts = t.handles ? [...t.handles] : t.h ? [t.h] : [];
     out.push({
       size,
       text: t.text.trim(),
@@ -87,7 +101,11 @@ export function sizeLabels(texts: readonly LabelInput[]): SizeLabel[] {
       y: cy,
       height: t.height,
       rotation: t.rotation,
-      h: t.h,
+      at: t.at,
+      width,
+      layer: t.layer ?? null,
+      h: parts[0] ?? '',
+      parts,
     });
   }
   return out;
@@ -97,6 +115,8 @@ export interface SizedRun extends Run {
   size: string | null;
   basis: 'label' | 'conflict' | 'none';
   labels: string[];
+  /** The handles of the texts those labels were joined from. */
+  parts: string[];
 }
 
 export interface Placement {
@@ -121,7 +141,7 @@ export function sizeRuns(
   labels: readonly SizeLabel[],
   reach: number,
 ): { runs: SizedRun[]; placement: Placement } {
-  const votes = new Map<number, Map<string, string[]>>();
+  const votes = new Map<number, Map<string, SizeLabel[]>>();
   const placement: Placement = { placed: 0, onRun: [], shared: [], missed: [] };
   const groupCodes = new Map<string, string>();
   for (const r of runs) {
@@ -184,9 +204,9 @@ export function sizeRuns(
       placement.shared.push(label);
       continue;
     }
-    const v = votes.get(first.run) ?? new Map<string, string[]>();
+    const v = votes.get(first.run) ?? new Map<string, SizeLabel[]>();
     const list = v.get(label.size) ?? [];
-    list.push(label.text);
+    list.push(label);
     v.set(label.size, list);
     votes.set(first.run, v);
     placement.placed++;
@@ -194,18 +214,27 @@ export function sizeRuns(
   }
   const sized: SizedRun[] = runs.map((run, i) => {
     const v = votes.get(i);
-    if (!v) return { ...run, size: null, basis: 'none', labels: [] };
+    if (!v) return { ...run, size: null, basis: 'none', labels: [], parts: [] };
     const ranked = [...v.entries()].sort((a, b) => b[1].length - a[1].length);
-    const top = ranked[0] as [string, string[]];
+    const top = ranked[0] as [string, SizeLabel[]];
     const next = ranked[1];
-    if (next && next[1].length === top[1].length)
+    if (next && next[1].length === top[1].length) {
+      const all = ranked.flatMap((r) => r[1]);
       return {
         ...run,
         size: null,
         basis: 'conflict',
-        labels: ranked.flatMap((r) => r[1]),
+        labels: all.map((l) => l.text),
+        parts: all.flatMap((l) => l.parts),
       };
-    return { ...run, size: top[0], basis: 'label', labels: top[1] };
+    }
+    return {
+      ...run,
+      size: top[0],
+      basis: 'label',
+      labels: top[1].map((l) => l.text),
+      parts: top[1].flatMap((l) => l.parts),
+    };
   });
   return { runs: sized, placement };
 }
