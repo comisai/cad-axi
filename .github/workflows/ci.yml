@@ -185,6 +185,13 @@ jobs:
             --python "$RUNNER_TEMP/venv/bin/python" \
             --work "$RUNNER_TEMP/matrix" \
             --report write-matrix.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Hatches, splines and dimensions of AutoCAD's samples, re-saved and moved
+        run: |
+          node scripts/oracles/sample-writes.mjs \
+            --engine engine/out/linux-x64/cad-axi-engine \
+            --samples "$RUNNER_TEMP/samples" \
+            --work "$RUNNER_TEMP/sample-writes" \
+            --report sample-writes.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -192,6 +199,7 @@ jobs:
           path: |
             oracle.json
             write-matrix.json
+            sample-writes.json
 
   package:
     name: package

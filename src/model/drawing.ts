@@ -83,6 +83,7 @@ export interface Attrib {
   layer: string;
   raw: string;
   at: P3;
+  align?: P3;
   height: number;
   rot: number;
   style: string;
@@ -101,6 +102,8 @@ export interface Entity {
   lt: string;
   lts?: number;
   invisible?: boolean;
+  /** A digest of the entity's extended data, when it has any. */
+  xd?: string;
   unknown?: boolean;
   proxy?: boolean;
   // Geometry, by kind.
@@ -126,6 +129,15 @@ export interface Entity {
   knots?: number[];
   weights?: number[];
   fit?: P3[];
+  flags?: number;
+  flags1?: number;
+  /** Spline knot parametrization: 0 chord, 1 square root, 2 uniform, 15 custom. */
+  kp?: number;
+  tan0?: P3;
+  tan1?: P3;
+  ktol?: number;
+  ctol?: number;
+  ftol?: number;
   at?: P3;
   align?: P3;
   halign?: number;
@@ -155,9 +167,52 @@ export interface Entity {
   measurement_kind?: 'length' | 'angle';
   dimension_factor?: number;
   dimension_suffix?: string;
+  /** Dimension: its type flags, style, definition points and placing. */
+  dtype?: number;
+  dimstyle?: string;
+  def?: P3;
+  ins?: P3;
+  p1?: P3;
+  p2?: P3;
+  vertex?: P3;
+  arcpt?: P3;
+  drot?: number;
+  erot?: number;
+  trot?: number;
+  hdir?: number;
+  dattach?: number;
+  lsf?: number;
+  lss?: number;
+  flip1?: boolean;
+  flip2?: boolean;
+  leader?: number;
+  feature?: P3;
+  leader_end?: P3;
+  arc_center?: P3;
+  arc_a0?: number;
+  arc_a1?: number;
+  partial?: boolean;
+  has_leader?: boolean;
+  lp1?: P3;
+  lp2?: P3;
   pattern?: string;
   solid?: boolean;
   loops?: P2[][];
+  /** Hatch: pattern type, angle (radians) and scale, and its style. */
+  ptype?: number;
+  pangle?: number;
+  pscale?: number;
+  double?: boolean;
+  assoc?: boolean;
+  hstyle?: number;
+  npaths?: number;
+  nedges?: number;
+  /** A digest of the hatch's exact boundary edges, pattern lines and seeds. */
+  sig?: string;
+  /** The same digest without positions, with their count and their sum. */
+  shape?: string;
+  npts?: number;
+  psum?: P2;
   u?: P3;
   v?: P3;
   size?: P2;

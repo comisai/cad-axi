@@ -15,6 +15,7 @@ import {
 import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import { blockQueryDxf, overlaySpec } from '../fixtures/block-query.ts';
+import { dimensionsDxf } from '../fixtures/dimensions.ts';
 import {
   dxfWithEmptyDictionary,
   dxfWithMaterials,
@@ -22,7 +23,9 @@ import {
   resizeLineOps,
   structuredEditDxf,
 } from '../fixtures/edit-guard.ts';
+import { mirroredDxf } from '../fixtures/move.ts';
 import { ANSWERS } from '../fixtures/sample.ts';
+import { SHEET } from '../fixtures/sheet.ts';
 import { body, fixtureFolder, m, rowsOf, runBinary } from '../helpers.ts';
 
 let dir: string;
@@ -705,5 +708,262 @@ describe('edit', () => {
       '--out',
       'bad.svg',
     );
+  });
+});
+
+describe('hatches, splines and dimensions', () => {
+  before(() => {
+    writeFileSync(join(dir, 'sheet.json'), JSON.stringify(SHEET));
+  });
+
+  for (const [as, code] of VERSIONS)
+    for (const ext of ['dwg', 'dxf'])
+      it(`writes and checks each kind at ${as} as ${ext.toUpperCase()}`, async () => {
+        const out = `sheet-${as}.${ext}`;
+        const doc = await ok(
+          'create',
+          '--spec',
+          'sheet.json',
+          '--out',
+          out,
+          '--as',
+          as,
+        );
+        assert.equal(doc.version, code);
+        assert.equal(doc.entities, SHEET.entities.length);
+        const kinds = new Map(
+          rowsOf(await ok('info', out, '--full'), 'kinds').map((r) => [
+            r.kind,
+            r.count,
+          ]),
+        );
+        assert.equal(kinds.get('HATCH'), 3);
+        assert.equal(kinds.get('SPLINE'), 3);
+      });
+
+  for (const [as] of VERSIONS)
+    it(`edits a ${as} DWG that holds them, changing only what it names`, async () => {
+      const file = `sheet-${as}.dwg`;
+      const line = rowsOf(
+        await ok('query', file, '--layer', 'NOTE'),
+        'entities',
+      )[0];
+      assert.equal(line?.kind, 'LINE');
+      writeFileSync(
+        join(dir, `move-${as}.json`),
+        JSON.stringify({ ops: [{ op: 'move', h: line?.h, by: [0, -200] }] }),
+      );
+      const out = `sheet-${as}-edited.dwg`;
+      const doc = await ok(
+        'edit',
+        file,
+        '--ops',
+        `move-${as}.json`,
+        '--out',
+        out,
+        '--as',
+        as,
+      );
+      assert.equal(doc.entities_changed, 1);
+      const diff = rowsOf(await ok('diff', file, out, '--each'), 'entities');
+      assert.deepEqual(
+        diff.map((r) => [r.h, r.change]),
+        [[line?.h, 'changed: geometry']],
+      );
+    });
+
+  it('converts them to another DWG version with nothing lost', async () => {
+    const doc = await ok(
+      'convert',
+      'sheet-2018.dwg',
+      '--out',
+      'sheet-copy-2004.dwg',
+      '--as',
+      '2004',
+    );
+    assert.equal(
+      doc.entities_kept,
+      (await ok('info', 'sheet-2018.dwg')).entities,
+    );
+    const diff = await ok('diff', 'sheet-2018.dwg', 'sheet-copy-2004.dwg');
+    assert.match(String(diff.summary), /^no differences/);
+  });
+
+  it('refuses a DXF copy, or a DXF source, of hatches and splines', async () => {
+    const toDxf = await fails(
+      'would_lose',
+      'convert',
+      'sheet-2018.dwg',
+      '--out',
+      'sheet-copy.dxf',
+    );
+    assert.match(String(toDxf.message), /HATCH \(in DXF\)/);
+    assert.match(String(toDxf.message), /SPLINE \(in DXF\)/);
+    const fromDxf = await fails(
+      'would_lose',
+      'convert',
+      'sheet-2018.dxf',
+      '--out',
+      'sheet-from-dxf.dwg',
+    );
+    assert.match(String(fromDxf.message), /HATCH \(in DXF\)/);
+    assert.equal(existsSync(join(dir, 'sheet-copy.dxf')), false);
+    assert.equal(existsSync(join(dir, 'sheet-from-dxf.dwg')), false);
+  });
+});
+
+describe('dimensions', () => {
+  const lineOf = async (file: string) => {
+    const line = rowsOf(
+      await ok('query', file, '--layer', 'NOTE'),
+      'entities',
+    )[0];
+    assert.equal(line?.kind, 'LINE');
+    return line?.h;
+  };
+  const dimsOf = async (file: string) => {
+    const dims = rowsOf(
+      await ok('query', file, '--type', 'DIMENSION'),
+      'entities',
+    );
+    assert.equal(dims.length, 3);
+    return dims;
+  };
+
+  before(() => {
+    writeFileSync(join(dir, 'dims.dxf'), dimensionsDxf());
+  });
+
+  for (const [as] of VERSIONS)
+    it(`keeps them through a ${as} DWG and an edit of it`, async () => {
+      const file = `dims-${as}.dwg`;
+      await ok('convert', 'dims.dxf', '--out', file, '--as', as);
+      const h = await lineOf(file);
+      writeFileSync(
+        join(dir, `dims-${as}.json`),
+        JSON.stringify({ ops: [{ op: 'move', h, by: [0, -200] }] }),
+      );
+      const out = `dims-${as}-edited.dwg`;
+      await ok(
+        'edit',
+        file,
+        '--ops',
+        `dims-${as}.json`,
+        '--out',
+        out,
+        '--as',
+        as,
+      );
+      const diff = rowsOf(await ok('diff', file, out, '--each'), 'entities');
+      assert.deepEqual(
+        diff.map((r) => [r.h, r.change]),
+        [[h, 'changed: geometry']],
+      );
+    });
+
+  it('keeps them through a DXF copy', async () => {
+    await ok('convert', 'dims-2018.dwg', '--out', 'dims-copy.dxf');
+    await dimsOf('dims-copy.dxf');
+    assert.deepEqual(
+      rowsOf(
+        await ok('diff', 'dims-2018.dwg', 'dims-copy.dxf', '--each'),
+        'entities',
+      ),
+      [],
+    );
+  });
+
+  it('refuses to move one, and deletes or re-layers one', async () => {
+    const dims = await dimsOf('dims-2018.dwg');
+    writeFileSync(
+      join(dir, 'move-dim.json'),
+      JSON.stringify({ ops: [{ op: 'move', h: dims[0]?.h, by: [10, 0] }] }),
+    );
+    await fails(
+      'invalid_spec',
+      'edit',
+      'dims-2018.dwg',
+      '--ops',
+      'move-dim.json',
+      '--out',
+      'moved-dim.dwg',
+    );
+    writeFileSync(
+      join(dir, 'dim-ops.json'),
+      JSON.stringify({
+        ops: [
+          { op: 'set_layer', h: dims[0]?.h, layer: 'NOTE' },
+          { op: 'delete', h: dims[1]?.h },
+        ],
+      }),
+    );
+    const doc = await ok(
+      'edit',
+      'dims-2018.dwg',
+      '--ops',
+      'dim-ops.json',
+      '--out',
+      'dims-edited.dwg',
+    );
+    assert.equal(doc.entities_changed, 1);
+    assert.equal(doc.entities_deleted, 1);
+  });
+});
+
+describe('move', () => {
+  const entities = async (file: string) =>
+    rowsOf(await ok('query', file, '--full', '--limit', '100'), 'entities');
+
+  const moveAll = async (file: string, out: string, kinds: string[]) => {
+    const rows = (await entities(file)).filter((r) =>
+      kinds.includes(String(r.kind)),
+    );
+    writeFileSync(
+      join(dir, `${out}.json`),
+      JSON.stringify({
+        ops: rows.map((r) => ({ op: 'move', h: r.h, by: [1000, 500] })),
+      }),
+    );
+    const doc = await ok('edit', file, '--ops', `${out}.json`, '--out', out);
+    assert.equal(doc.entities_changed, rows.length);
+    return rows;
+  };
+
+  it('moves hatches and splines, shape and all', async () => {
+    const rows = await moveAll('sheet-2018.dwg', 'moved-sheet.dwg', [
+      'HATCH',
+      'SPLINE',
+    ]);
+    assert.equal(rows.length, 6);
+    const diff = rowsOf(
+      await ok('diff', 'sheet-2018.dwg', 'moved-sheet.dwg', '--each'),
+      'entities',
+    );
+    assert.equal(diff.length, 6);
+    assert.ok(diff.every((r) => r.change === 'changed: geometry'));
+  });
+
+  it('moves mirrored entities the way asked, and aligned text with its point', async () => {
+    writeFileSync(join(dir, 'mirrored.dxf'), mirroredDxf());
+    await ok('convert', 'mirrored.dxf', '--out', 'mirrored.dwg');
+    await moveAll('mirrored.dwg', 'moved-mirrored.dwg', [
+      'CIRCLE',
+      'INSERT',
+      'TEXT',
+    ]);
+    // Where each is drawn, in world coordinates.
+    const box = async (file: string) => {
+      const doc = await ok('render', file, '--out', `${file}.svg`, '--force');
+      return String(doc.box)
+        .split(/,| to /)
+        .map(Number);
+    };
+    const before = await box('mirrored.dwg');
+    const after = await box('moved-mirrored.dwg');
+    const by = [1000, 500, 1000, 500];
+    for (const [i, got] of after.entries()) {
+      const want = (before[i] as number) + (by[i] as number);
+      assert.ok(Math.abs(got - want) < 1, `${got} for ${want}`);
+    }
   });
 });

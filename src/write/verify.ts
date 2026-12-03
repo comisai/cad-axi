@@ -6,7 +6,8 @@
 import { changes } from '../commands/compare.ts';
 import { AxiError } from '../errors.ts';
 import type { Drawing, Entity, ObjectCount, P3 } from '../model/drawing.ts';
-import type { Op, Spec, SpecEntity } from './schema.ts';
+import { ocs } from '../model/geometry.ts';
+import { clampedKnots, type Op, type Spec, type SpecEntity } from './schema.ts';
 
 const TOL = 1e-6;
 
@@ -35,6 +36,22 @@ const angle = (a: number, b: number) => {
 
 /** MTEXT keeps a new line as \P. */
 export const mtextValue = (v: string) => v.replace(/\r?\n/g, '\\P');
+
+const sameList = (
+  a: ReadonlyArray<readonly number[]> | undefined,
+  b: ReadonlyArray<readonly number[]> | undefined,
+): boolean =>
+  (a?.length ?? 0) === (b?.length ?? 0) &&
+  !!a?.every((p, i) => closeP(p, b?.[i]));
+
+/** A hatch loop read back may repeat its first point to close; drop it. */
+const openLoop = (loop: readonly number[][]): number[][] => {
+  const first = loop[0];
+  const last = loop[loop.length - 1];
+  return loop.length > 1 && first && last && closeP(first, last)
+    ? loop.slice(0, -1)
+    : [...loop];
+};
 
 /** Whether an entity read back is the one a specification asked for. */
 export function matches(s: SpecEntity, e: Entity): boolean {
@@ -85,6 +102,40 @@ export function matches(s: SpecEntity, e: Entity): boolean {
         closeP(e.at, s.at) &&
         close(e.height ?? 0, s.height ?? 0)
       );
+    case 'hatch': {
+      const pattern = s.pattern ?? 'SOLID';
+      if (e.kind !== 'HATCH' || e.pattern !== pattern) return false;
+      if (!!e.solid !== (pattern === 'SOLID')) return false;
+      if (pattern !== 'SOLID') {
+        if (!close(e.pscale ?? 1, s.pattern_scale ?? 1)) return false;
+        if (!angle(e.pangle ?? 0, rad(s.pattern_angle ?? 0))) return false;
+      }
+      const loops = e.loops ?? [];
+      return (
+        loops.length === (s.loops?.length ?? 0) &&
+        (s.loops ?? []).every((l, i) => sameList(openLoop(loops[i] ?? []), l))
+      );
+    }
+    case 'spline': {
+      if (e.kind !== 'SPLINE') return false;
+      if (s.fit)
+        return (
+          !(e.ctrl?.length ?? 0) && sameList(e.fit, s.fit) && (e.kp ?? 0) === 0
+        );
+      const degree = s.degree ?? 3;
+      const knots = s.knots ?? clampedKnots(s.ctrl?.length ?? 0, degree);
+      return (
+        e.degree === degree &&
+        !(e.fit?.length ?? 0) &&
+        sameList(e.ctrl, s.ctrl) &&
+        (e.knots?.length ?? 0) === knots.length &&
+        knots.every((k, i) => close(e.knots?.[i] ?? Number.NaN, k)) &&
+        (e.weights?.length ?? 0) === (s.weights?.length ?? 0) &&
+        (s.weights ?? []).every((w, i) =>
+          close(e.weights?.[i] ?? Number.NaN, w),
+        )
+      );
+    }
     case 'attdef':
       return (
         e.kind === 'ATTDEF' &&
@@ -212,13 +263,102 @@ export interface EditCheck {
   layers_changed?: number;
 }
 
-/** An entity's place: its start, centre or insert point. */
-function anchor(e: Entity): P3 | null {
-  if (e.a) return e.a;
-  if (e.c) return e.c;
-  if (e.at) return e.at;
-  const p = e.pts?.[0];
-  return p ? p3(p) : null;
+/** Kinds whose points are in the entity's own coordinate system. */
+const IN_OCS: ReadonlySet<string> = new Set([
+  'ARC',
+  'CIRCLE',
+  'LWPOLYLINE',
+  'TEXT',
+  'ATTDEF',
+  'INSERT',
+  'SOLID',
+  'HATCH',
+]);
+
+/** A world offset in the coordinate system of a normal. */
+function inOcs(by: P3, n: P3 | undefined): P3 {
+  const m = ocs(n);
+  const column = (i: number) =>
+    (m[i] ?? 0) * by[0] + (m[i + 4] ?? 0) * by[1] + (m[i + 8] ?? 0) * by[2];
+  return [column(0), column(1), column(2)];
+}
+
+/** A point moved, keeping as many coordinates as it was read with. */
+const shifted = <T extends number[]>(p: T, d: P3): T =>
+  p.map((v, i) => v + (d[i] ?? 0)) as T;
+
+/** Text or an attribute moved: its point, and its alignment point if any. */
+function movedText<T extends { at?: P3; align?: P3; n?: P3 }>(t: T, by: P3): T {
+  const d = inOcs(by, t.n);
+  return {
+    ...t,
+    ...(t.at ? { at: shifted(t.at, d) } : {}),
+    ...(t.align ? { align: shifted(t.align, d) } : {}),
+  };
+}
+
+/**
+ * What a moved entity must read back as: every position shifted by the
+ * offset, everything else as it was. A hatch's position sum shifts by the
+ * offset for each position, and its digest of positions is left to the sum.
+ */
+function moved(e: Entity, by: P3): Entity {
+  if (e.kind === 'TEXT' || e.kind === 'ATTDEF') return movedText(e, by);
+  const d = IN_OCS.has(e.kind) ? inOcs(by, e.n) : by;
+  const out: Entity = { ...e };
+  if (e.a) out.a = shifted(e.a, d);
+  if (e.b) out.b = shifted(e.b, d);
+  if (e.c) out.c = shifted(e.c, d);
+  if (e.at) out.at = shifted(e.at, d);
+  if (e.pts) out.pts = e.pts.map((p) => shifted(p, d));
+  if (e.ctrl) out.ctrl = e.ctrl.map((p) => shifted(p, d));
+  if (e.fit) out.fit = e.fit.map((p) => shifted(p, d));
+  if (e.loops) out.loops = e.loops.map((l) => l.map((p) => shifted(p, d)));
+  if (e.attribs) out.attribs = e.attribs.map((x) => movedText(x, by));
+  if (e.kind === 'LWPOLYLINE' || e.kind === 'HATCH') {
+    const elev = (e.elev ?? 0) + d[2];
+    if (elev === 0) delete out.elev;
+    else out.elev = elev;
+  }
+  if (e.psum) {
+    const n = e.npts ?? 0;
+    out.psum = [e.psum[0] + n * d[0], e.psum[1] + n * d[1]];
+    delete out.sig;
+  }
+  return out;
+}
+
+/** Whether an entity read back is the source one with its operations done. */
+export function carriedOut(a: Entity, b: Entity, ops: readonly Op[]): boolean {
+  let want = a;
+  for (const op of ops) {
+    if (op.op === 'set_text')
+      want = {
+        ...want,
+        raw: a.kind === 'MTEXT' ? mtextValue(op.value ?? '') : (op.value ?? ''),
+      };
+    else if (op.op === 'set_layer') want = { ...want, layer: op.layer ?? '' };
+    else if (op.op === 'move') want = moved(want, p3(op.by));
+    else if (op.op === 'set_attribute') {
+      const i = want.attribs?.findIndex((x) => x.tag === op.tag) ?? -1;
+      if (i < 0) return false;
+      want = {
+        ...want,
+        attribs: (want.attribs ?? []).map((x, k) =>
+          k === i ? { ...x, raw: op.value ?? '' } : x,
+        ),
+      };
+    }
+  }
+  // A moved hatch: the position sum within rounding, no digest of positions.
+  if (want.psum && want.sig === undefined) {
+    const got = b.psum;
+    if (!got || !close(want.psum[0], got[0]) || !close(want.psum[1], got[1]))
+      return false;
+    const { sig: _sig, ...rest } = b;
+    return changes(want, { ...rest, psum: want.psum }).length === 0;
+  }
+  return changes(want, b).length === 0;
 }
 
 export function verifyEdit(
@@ -252,45 +392,13 @@ export function verifyEdit(
       problems.lost++;
       continue;
     }
-    const parts = changes(a, b);
     if (!list) {
-      if (parts.length) problems.changed++;
+      if (changes(a, b).length) problems.changed++;
       else kept++;
       continue;
     }
-    // What each operation may change, and its effect must be there.
-    const allowed = new Set<string>();
-    let ok = true;
-    for (const op of list) {
-      if (op.op === 'set_text') {
-        allowed.add('text');
-        if (
-          b.raw !== (a.kind === 'MTEXT' ? mtextValue(op.value ?? '') : op.value)
-        )
-          ok = false;
-      } else if (op.op === 'set_attribute') {
-        allowed.add('attributes');
-        if (!b.attribs?.some((x) => x.tag === op.tag && x.raw === op.value))
-          ok = false;
-      } else if (op.op === 'set_layer') {
-        allowed.add('layer');
-        if (b.layer !== op.layer) ok = false;
-      } else if (op.op === 'move') {
-        allowed.add('geometry');
-        allowed.add('attributes');
-        const pa = anchor(a);
-        const pb = anchor(b);
-        const by = p3(op.by);
-        if (
-          pa &&
-          pb &&
-          !closeP(pb, [pa[0] + by[0], pa[1] + by[1], pa[2] + by[2]])
-        )
-          ok = false;
-      }
-    }
-    if (!ok || parts.some((p) => !allowed.has(p))) problems.wrong++;
-    else changedOk++;
+    if (carriedOut(a, b, list)) changedOk++;
+    else problems.wrong++;
   }
   // Added entities, by the handles the engine reported.
   for (const { op, h } of added) {
