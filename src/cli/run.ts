@@ -54,7 +54,7 @@ const REACH: FlagSpec = {
   type: 'string',
   value: '<n>',
   summary:
-    'A size label may sit this many of its text heights from its run, default 3',
+    'A size label without a leader line may sit this many of its text heights from its run, default 3',
 };
 const OUT: FlagSpec = {
   type: 'string',
@@ -143,6 +143,11 @@ export const COMMANDS: readonly CommandSpec[] = [
       layer: LAYER_FLAG,
       match: MATCH,
       region: REGION_FLAG,
+      lines: {
+        type: 'boolean',
+        summary:
+          'Join texts written in pieces on one baseline into lines, with the handles of their pieces',
+      },
       space: {
         ...SPACE_FLAG,
         summary: 'Model space, the default, a layout by name, or all',

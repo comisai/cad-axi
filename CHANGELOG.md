@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Size labels that a program wrote in pieces on one baseline, such as `Ø`, `160`, `-`, `1.0` and `%`, are joined into one line before `measure --by size` and `runs` read their size. Pieces join when they share layer, block, rotation and height, lie within 0.6 text heights of the baseline and sit at most 2.5 text heights apart along it. Repeated texts at the same point count once. Two pieces that each state a size stay two labels. The result head says how many pieces were joined, in `joined`.
+- `texts --lines` prints one row per joined line, with `text`, `at`, `height`, `parts` and the `handles` of its pieces, in visual order. `--match` then searches the joined text. Without `--lines`, `texts` is unchanged.
+- `runs --full` adds `label_parts`, and `runs --save` adds `label_parts`: the handles of the texts each run's labels were joined from.
+- A leader line now carries a size label to its pipe: a line, polyline or `LEADER` on the label's layer, or on a layer whose name contains it, with one end within one text height of the label and the other on or within one text height of a run. Only the far end counts. Such a run's basis is `label (leader)`, in `measure --by size`, `runs --full` and saved JSON, and the `labels` line says how many labels used a leader. Leaders are tried before the reach.
+- A layer and its centre-line layer (`X` with `X-CNTR`, `X-CL` or `X-AXIS`) are one pipe drawn twice: they no longer compete for a label, and a label sizes both.
+- A size label now sizes only runs drawn where it is: in the space itself, or inside the same block insert. Linework inside other inserts, such as symbols or a bound drawing, no longer takes a label or competes for it. Leader lines, and underlines and frames within a label's box, no longer compete either.
 - `info` adds `model_views` when a layout has viewports onto model space, for example `3 boxes shown by viewports; 2 print on the same place as another`. A sheet exported from a building model can hold every view side by side in model space, so a whole-file total counts each repeated view again.
 - `info --full` lists `overlaid_viewports`: pairs of viewports on one layout whose sheet rectangles share at least half of the larger one. A pair at one scale gives its `model_offset`, the model shift between the two views at the same sheet point.
 - Viewport rows in `info`'s `unit_evidence` and in `query` add `scale` (`1:100`) and `view_box`, the model box the viewport shows as `x0,y0,x1,y1`, ready for `--region`. A twisted or non-plan view gives no box and says why.
