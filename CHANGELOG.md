@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `convert` and `edit` to DXF no longer refuse a drawing for its three default materials (Global, ByLayer and ByBlock), which every drawing from AutoCAD 2007 on holds, so a DXF copy of a drawing `create` wrote now succeeds. Other materials still refuse a DXF copy with `would_lose`, now counted without the defaults. The copy's `warnings` say how many default objects the DXF left out; CAD programs make them again on open.
+
 ## 0.2.2
 
 - `area` returns an `areas` row for each visible closed polyline or circle, with columns `h`, `layer`, `kind`, `insert` and `area_m2`. Each row measures world XY area in square metres, including curved edges and block transforms. Holes and overlapping outlines have separate rows. Use `--all` to include hidden outlines.

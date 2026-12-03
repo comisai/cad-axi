@@ -252,11 +252,11 @@ internal static class Reader
             });
         }
 
-        var objects = new SortedDictionary<string, (long Count, bool Unknown)>(StringComparer.Ordinal);
+        var objects = new SortedDictionary<string, (long Count, bool Unknown, long Defaults)>(StringComparer.Ordinal);
         var seen = new HashSet<ulong>();
         if (kind != "dxf" || !HasSynthesizedDxfRoot(doc, file))
             Walk(doc.RootDictionary, objects, seen, 0);
-        foreach (var (name, (count, unknown)) in objects)
+        foreach (var (name, (count, unknown, defaults)) in objects)
         {
             if (unknown) census.UnknownObjects += count;
             rec.Write("object", w =>
@@ -264,6 +264,7 @@ internal static class Reader
                 w.WriteString("name", name);
                 w.WriteNumber("count", count);
                 w.WriteBoolean("unknown", unknown);
+                if (defaults > 0) w.WriteNumber("defaults", defaults);
             });
         }
         return census;
@@ -358,7 +359,7 @@ internal static class Reader
 
     // Non-graphical objects by type, found from the root dictionary down.
     // Bounded in depth and by handle, so a cycle in a damaged file ends.
-    private static void Walk(CadDictionary? dict, SortedDictionary<string, (long, bool)> into, HashSet<ulong> seen, int depth)
+    private static void Walk(CadDictionary? dict, SortedDictionary<string, (long, bool, long)> into, HashSet<ulong> seen, int depth)
     {
         if (dict is null || depth > 32 || !seen.Add(dict.Handle)) return;
         foreach (var o in dict)
@@ -366,12 +367,45 @@ internal static class Reader
             if (o is null) continue;
             var unknown = o.GetType().Name.StartsWith("Unknown", StringComparison.Ordinal);
             var name = o.ObjectName ?? o.GetType().Name;
-            var (count, _) = into.GetValueOrDefault(name);
-            into[name] = (count + 1, unknown);
+            var (count, _, defaults) = into.GetValueOrDefault(name);
+            into[name] = (count + 1, unknown, defaults + (IsDefault(o, depth) ? 1 : 0));
             if (o is CadDictionary child) Walk(child, into, seen, depth + 1);
             else if (o.XDictionary is { } x) Walk(x, into, seen, depth + 1);
         }
     }
+
+    // The objects every drawing carries and a CAD program makes again when a
+    // file lacks them: the three default materials, and AutoCAD's standard
+    // dictionaries of the root. What those dictionaries hold is counted on
+    // its own. The DXF writer leaves out empty dictionaries and the material
+    // dictionary, so a DXF copy is judged by the other objects.
+    private static readonly HashSet<string> DefaultMaterials = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Global", "ByLayer", "ByBlock",
+    };
+
+    private static readonly HashSet<string> StandardDictionaries = new(StringComparer.Ordinal)
+    {
+        CadDictionary.AcadColor, CadDictionary.AcadGroup, CadDictionary.AcadLayout, CadDictionary.AcadMaterial,
+        CadDictionary.AcadSortEnts, CadDictionary.AcadMLeaderStyle, CadDictionary.AcadMLineStyle,
+        CadDictionary.AcadTableStyle, CadDictionary.AcadPlotSettings, CadDictionary.AcadPlotStyleName,
+        CadDictionary.VariableDictionary, CadDictionary.AcadScaleList, CadDictionary.AcadVisualStyle,
+        CadDictionary.AcadImageDict, CadDictionary.AcadFieldList,
+    };
+
+    // The records AutoCAD hangs on every material, the defaults included.
+    private static readonly HashSet<string> MaterialTiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BUMPTILE", "DIFFUSETILE", "OPACITYTILE", "REFLECTIONTILE", "REFRACTIONTILE", "SPECULARTILE",
+    };
+
+    private static bool IsDefault(NonGraphicalObject o, int depth) => o switch
+    {
+        Material m => DefaultMaterials.Contains(m.Name ?? "")
+            && (m.XDictionary is null || m.XDictionary.All(x => x is XRecord && MaterialTiles.Contains(x.Name ?? ""))),
+        CadDictionary d => depth == 0 && StandardDictionaries.Contains(d.Name ?? "") && d.XDictionary is null,
+        _ => false,
+    };
 
     public static string KindOf(Entity e) => e switch
     {

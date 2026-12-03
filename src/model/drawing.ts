@@ -19,6 +19,19 @@ export interface Header {
   layouts: Array<{ name: string; block: string; tab: number }>;
 }
 
+/** Non-graphical objects of one type, found from the root dictionary down. */
+export interface ObjectCount {
+  name: string;
+  count: number;
+  unknown: boolean;
+  /**
+   * How many are defaults every drawing carries and a CAD program makes again
+   * when a file lacks them: the three default materials, and the standard
+   * dictionaries of the root that hold nothing else. Absent when none.
+   */
+  defaults?: number;
+}
+
 export interface Layer {
   name: string;
   on: boolean;
@@ -178,7 +191,7 @@ export interface Drawing {
   byOwner: Map<string, Entity[]>;
   kinds: Map<string, number>;
   classes: ClassInfo[];
-  objects: Array<{ name: string; count: number; unknown: boolean }>;
+  objects: ObjectCount[];
   end: {
     entities: number;
     unknown: number;
@@ -268,9 +281,7 @@ export function reduce(d: Drawing, r: EngineRecord): void {
       d.classes.push(rest as unknown as ClassInfo);
       return;
     case 'object':
-      d.objects.push(
-        rest as unknown as { name: string; count: number; unknown: boolean },
-      );
+      d.objects.push(rest as unknown as ObjectCount);
       return;
     case 'end':
       d.end = rest as unknown as Drawing['end'];

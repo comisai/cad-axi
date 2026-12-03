@@ -77,7 +77,10 @@ export interface Preflight {
 
 /**
  * The DXF writer does not carry materials (measured: they are missing when
- * the DXF is read again), so a DXF copy of a drawing that has them is refused.
+ * the DXF is read again). Every drawing from AutoCAD 2007 on holds the three
+ * default materials, Global, ByLayer and ByBlock, and a CAD program makes them
+ * again when it opens a file without them, so only other materials refuse a
+ * DXF copy.
  */
 export function preflight(
   d: Drawing,
@@ -86,10 +89,10 @@ export function preflight(
   const losses: Loss[] = [];
   if (format === 'dxf')
     for (const o of d.objects)
-      if (o.name === 'MATERIAL' && o.count > 0)
+      if (o.name === 'MATERIAL' && o.count > (o.defaults ?? 0))
         losses.push({
           name: 'MATERIAL (in DXF)',
-          count: o.count,
+          count: o.count - (o.defaults ?? 0),
           what: 'object',
         });
   for (const [kind, count] of d.kinds)

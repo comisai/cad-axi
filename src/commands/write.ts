@@ -28,7 +28,12 @@ import {
   type Spec,
   type Targets,
 } from '../write/schema.ts';
-import { mtextValue, verifyCreate, verifyEdit } from '../write/verify.ts';
+import {
+  type EditCheck,
+  mtextValue,
+  verifyCreate,
+  verifyEdit,
+} from '../write/verify.ts';
 import { deadlineOf, load, readPath, resolvePath, str } from './common.ts';
 import { verticalClasses } from './info.ts';
 
@@ -377,6 +382,13 @@ function externalsNote(d: Drawing): string | null {
   return `the copy keeps the source's ${xrefs} external references and ${images} images or underlays, which point to other files your CAD program may open`;
 }
 
+function defaultsNote(source: Drawing, result: EditCheck): string | null {
+  if (!result.defaults_left_out) return null;
+  const materials =
+    source.objects.find((o) => o.name === 'MATERIAL')?.defaults ?? 0;
+  return `the DXF leaves out ${result.defaults_left_out} default objects${materials ? ` (the ${materials} default materials Global, ByLayer and ByBlock, and empty standard dictionaries)` : ' (empty standard dictionaries)'}; CAD programs make them again when they open it`;
+}
+
 async function editLike(
   input: CommandInput,
   ops: Op[] | null,
@@ -460,7 +472,9 @@ async function editLike(
         ]),
       (written, added) => verifyEdit(source, written, sending, added),
     );
-    const note = externalsNote(source);
+    const notes = [externalsNote(source), defaultsNote(source, result)].filter(
+      (n): n is string => n !== null,
+    );
     return recordOutput(
       {
         written: t.name,
@@ -476,7 +490,7 @@ async function editLike(
         entities_kept: result.kept,
         checked:
           'read again by a fresh engine process and compared with the source, entity by entity: every untouched entity matches, every operation is carried out, nothing is lost',
-        warnings: warnings(t.version, note ? [note] : []),
+        warnings: warnings(t.version, notes),
       },
       false,
       ops === null ? '`cad-axi edit`' : '`cad-axi convert`',

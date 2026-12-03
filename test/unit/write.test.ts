@@ -422,6 +422,60 @@ describe('the verify step', () => {
     d.objects = [{ name: 'DICTIONARY', count: 9, unknown: false }];
     assert.equal(preflight(d).editable, true);
   });
+
+  it('a DXF copy is not refused for the three default materials, only for others', () => {
+    const d = drawing([]);
+    d.objects = [{ name: 'MATERIAL', count: 3, unknown: false, defaults: 3 }];
+    assert.equal(preflight(d, 'dxf').editable, true);
+    d.objects = [{ name: 'MATERIAL', count: 4, unknown: false, defaults: 3 }];
+    const pf = preflight(d, 'dxf');
+    assert.equal(pf.editable, false);
+    assert.deepEqual(pf.losses, [
+      { name: 'MATERIAL (in DXF)', count: 1, what: 'object' },
+    ]);
+    assert.match(pf.reason, /MATERIAL \(in DXF\) \(1\)/);
+    // A DWG copy carries every material.
+    assert.equal(preflight(d, 'dwg').editable, true);
+  });
+
+  it('a DXF copy may leave out only the default materials and standard dictionaries', () => {
+    const src = drawing([]);
+    src.objects = [
+      { name: 'DICTIONARY', count: 15, unknown: false, defaults: 4 },
+      { name: 'MATERIAL', count: 3, unknown: false, defaults: 3 },
+    ];
+    const out = (format: 'dwg' | 'dxf', dictionaries: number, defaults = 0) => {
+      const d = drawing([]);
+      d.header.format = format;
+      d.objects = [
+        { name: 'DICTIONARY', count: dictionaries, unknown: false, defaults },
+      ];
+      return d;
+    };
+    assert.deepEqual(verifyEdit(src, out('dxf', 11), [], []), {
+      kept: 0,
+      changed: 0,
+      deleted: 0,
+      added: 0,
+      defaults_left_out: 7,
+    });
+    // One dictionary more is gone than the defaults explain.
+    assert.equal(
+      code(() => verifyEdit(src, out('dxf', 10), [], [])),
+      'verify_failed:',
+    );
+    // A reader made two standard dictionaries again, but one of the
+    // drawing's own is gone: the count alone would hide it.
+    assert.equal(
+      code(() => verifyEdit(src, out('dxf', 12, 2), [], [])),
+      'verify_failed:',
+    );
+    // A DWG must keep them all.
+    assert.equal(
+      code(() => verifyEdit(src, out('dwg', 11), [], [])),
+      'verify_failed:',
+    );
+  });
 });
 
 describe('the engine bridge', () => {
