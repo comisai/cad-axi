@@ -139,6 +139,16 @@ internal static class Writer
                 else throw new EngineError("invalid_spec");
                 return null;
             }
+            case "set_layer_props":
+            {
+                var layerName = Str(op, "name") ?? throw new EngineError("usage");
+                var layer = doc.Layers.TryGetValue(layerName, out var found) ? found : throw new EngineError("unknown_layer");
+                if (op.TryGetProperty("color", out var c)) layer.Color = new Color((short)c.GetInt32());
+                if (Str(op, "linetype") is { } lt)
+                    layer.LineType = doc.LineTypes.TryGetValue(lt, out var ltFound) ? ltFound : throw new EngineError("invalid_spec");
+                if (op.TryGetProperty("on", out var on)) layer.IsOn = on.GetBoolean();
+                return null;
+            }
             case "set_layer":
             {
                 var e = Find(doc, op);

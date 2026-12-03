@@ -1,6 +1,7 @@
 // The two shapes every command prints: a list with a summary line, and a
 // single record. Both stay inside the size bounds of src/output/toon.ts.
 
+import { AxiError } from '../errors.ts';
 import { bounded, cut, render } from './toon.ts';
 
 export type Row = Record<string, unknown>;
@@ -73,10 +74,31 @@ export interface ListView {
   full: boolean;
   /** A narrower command, named when even --full is too large. */
   narrower: string;
+  /** Rows the --save file holds, when they are not the rows of this view. */
+  savedRows?: number;
 }
 
 /** A list bounded to the default output size: long fields are cut, then rows are dropped and counted. */
 export function listOutput(view: ListView): string {
+  try {
+    return boundedList(view);
+  } catch (error) {
+    // The --save file is already written: a refusal to print must say so.
+    const saved = view.head?.saved;
+    if (
+      typeof saved !== 'string' ||
+      !(error instanceof AxiError) ||
+      error.code !== 'output_too_large'
+    )
+      throw error;
+    throw new AxiError(error.code, error.message, {
+      ...error.fields,
+      saved: `${saved} (${plural(view.savedRows ?? view.rows.length, 'row')})`,
+    });
+  }
+}
+
+function boundedList(view: ListView): string {
   return bounded(
     {
       total: view.rows.length,

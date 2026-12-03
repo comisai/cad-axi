@@ -78,3 +78,83 @@ export function dxfWithEmptyDictionary(): string {
     .replace(root, '$&3\r\nPROJECT_INDEX\r\n350\r\nF000\r\n')
     .replace(/0\r\nENDSEC\r\n0\r\nEOF\r\n$/, `${child}$&`);
 }
+
+/** The texture-tile records AutoCAD hangs on each material. */
+const TILES = [
+  'BUMPTILE',
+  'DIFFUSETILE',
+  'OPACITYTILE',
+  'REFLECTIONTILE',
+  'REFRACTIONTILE',
+  'SPECULARTILE',
+];
+
+/**
+ * Add a material dictionary holding the given materials, as AutoCAD keeps
+ * them. The names are invented: the three defaults, or a custom one. With
+ * `tiles`, each material carries AutoCAD's extension dictionary of records.
+ */
+export function dxfWithMaterials(
+  names: readonly string[],
+  tiles = false,
+): string {
+  const text = structuredEditDxf().toString('ascii');
+  const root =
+    /(\r\n2\r\nOBJECTS\r\n0\r\nDICTIONARY\r\n5\r\n)([A-F0-9]+)(\r\n330\r\n0\r\n100\r\nAcDbDictionary\r\n281\r\n1\r\n)/;
+  const handle = root.exec(text)?.[2];
+  if (!handle) throw new Error('missing fixture root dictionary');
+  const entries = names.flatMap((name, i) => [3, name, 350, `F20${i}`]);
+  const material = (name: string, i: number) => [
+    0,
+    'MATERIAL',
+    5,
+    `F20${i}`,
+    ...(tiles ? [102, '{ACAD_XDICTIONARY', 360, `F30${i}`, 102, '}'] : []),
+    330,
+    'F100',
+    100,
+    'AcDbMaterial',
+    1,
+    name,
+  ];
+  const extension = (_name: string, i: number) => [
+    0,
+    'DICTIONARY',
+    5,
+    `F30${i}`,
+    330,
+    `F20${i}`,
+    100,
+    'AcDbDictionary',
+    280,
+    1,
+    281,
+    1,
+    ...TILES.flatMap((tile, j) => [3, tile, 360, `F4${i}${j}`]),
+    ...TILES.flatMap((_tile, j) => [
+      0,
+      'XRECORD',
+      5,
+      `F4${i}${j}`,
+      330,
+      `F30${i}`,
+      100,
+      'AcDbXrecord',
+      280,
+      1,
+      70,
+      0,
+    ]),
+  ];
+  const objects = [
+    [0, 'DICTIONARY', 5, 'F100', 330, handle, 100, 'AcDbDictionary', 281, 1],
+    entries,
+    ...names.map(material),
+    ...(tiles ? names.map(extension) : []),
+  ]
+    .flat()
+    .join('\r\n');
+  return text
+    .replace(root, '$&3\r\nACAD_MATERIAL\r\n350\r\nF100\r\n')
+    .replace(/0\r\nENDSEC\r\n0\r\nEOF\r\n$/, `${objects}\r\n$&`);
+}

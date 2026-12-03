@@ -19,7 +19,43 @@ internal static class Reader
 {
     public const long MaxEntities = 2_000_000;
 
-    public static CadDocument Open(Options o, out string kind, out bool codepageAssumed, out int errors, out int warnings)
+    // What the reader said about the file, kept apart from the counts: the
+    // first distinct messages, cut short. Notes may hold names from the file;
+    // the front end puts them through its text-safety layer.
+    public const int MaxNotes = 40;
+    public const int MaxNoteLength = 200;
+
+    public sealed class Notes
+    {
+        public readonly List<(string Level, string Text, int Count)> List = [];
+        public int More;
+
+        private static readonly char[] Separators = ['/', '\\'];
+
+        // A path in a message keeps only its last name: no folder leaves the
+        // engine. Everything between the first and last separator goes, so a
+        // folder with spaces in its name goes too.
+        private static string WithoutFolders(string text)
+        {
+            var first = text.IndexOfAny(Separators);
+            if (first < 0) return text;
+            var start = text.LastIndexOf(' ', first) + 1;
+            return text[..start] + text[(text.LastIndexOfAny(Separators) + 1)..];
+        }
+
+        public void Add(string level, string text)
+        {
+            text = WithoutFolders(text);
+            var cut = text.Length > MaxNoteLength ? text[..MaxNoteLength] : text;
+            var i = List.FindIndex(n => n.Level == level && n.Text == cut);
+            if (i >= 0) List[i] = (level, cut, List[i].Count + 1);
+            else if (List.Count < MaxNotes) List.Add((level, cut, 1));
+            else More++;
+        }
+    }
+
+    public static CadDocument Open(
+        Options o, out string kind, out bool codepageAssumed, out int errors, out int warnings, Notes? notes = null)
     {
         if (o.File is null) throw new EngineError("usage");
         var info = new FileInfo(o.File);
@@ -35,8 +71,8 @@ internal static class Reader
         var w = 0;
         void Note(object? sender, NotificationEventArgs n)
         {
-            if (n.NotificationType == NotificationType.Error) e++;
-            else if (n.NotificationType == NotificationType.Warning) w++;
+            if (n.NotificationType == NotificationType.Error) { e++; notes?.Add("error", n.Message ?? ""); }
+            else if (n.NotificationType == NotificationType.Warning) { w++; notes?.Add("warning", n.Message ?? ""); }
         }
 
         CadDocument doc;
@@ -61,14 +97,22 @@ internal static class Reader
     public static int Run(Records rec, Options o)
     {
         var clock = Stopwatch.StartNew();
-        var doc = Open(o, out var kind, out var codepageAssumed, out var errors, out var warnings);
+        var notes = new Notes();
+        var doc = Open(o, out var kind, out var codepageAssumed, out var errors, out var warnings, notes);
         Census census;
         // A model that cannot be walked is a damaged file, not an engine fault.
         try { census = Emit(rec, doc, kind, codepageAssumed, o.File!, o.Entities, o.UnitEvidence); }
         catch (EngineError) { throw; }
         catch (OutOfMemoryException) { throw new EngineError("too_large"); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
-        Finish(rec, census, errors, warnings, clock);
+        foreach (var (level, text, count) in notes.List)
+            rec.Write("note", w =>
+            {
+                w.WriteString("level", level);
+                w.WriteString("text", text);
+                w.WriteNumber("count", count);
+            });
+        Finish(rec, census, errors, warnings, clock, notes.More);
         return 0;
     }
 
@@ -252,11 +296,11 @@ internal static class Reader
             });
         }
 
-        var objects = new SortedDictionary<string, (long Count, bool Unknown)>(StringComparer.Ordinal);
+        var objects = new SortedDictionary<string, (long Count, bool Unknown, long Defaults)>(StringComparer.Ordinal);
         var seen = new HashSet<ulong>();
         if (kind != "dxf" || !HasSynthesizedDxfRoot(doc, file))
             Walk(doc.RootDictionary, objects, seen, 0);
-        foreach (var (name, (count, unknown)) in objects)
+        foreach (var (name, (count, unknown, defaults)) in objects)
         {
             if (unknown) census.UnknownObjects += count;
             rec.Write("object", w =>
@@ -264,6 +308,7 @@ internal static class Reader
                 w.WriteString("name", name);
                 w.WriteNumber("count", count);
                 w.WriteBoolean("unknown", unknown);
+                if (defaults > 0) w.WriteNumber("defaults", defaults);
             });
         }
         return census;
@@ -339,7 +384,7 @@ internal static class Reader
         return (file, parts.Count == 0 ? "." : string.Join('/', parts));
     }
 
-    public static void Finish(Records rec, Census census, int errors, int warnings, Stopwatch clock)
+    public static void Finish(Records rec, Census census, int errors, int warnings, Stopwatch clock, int notesMore = 0)
     {
         var ms = clock.ElapsedMilliseconds;
         var peak = Process.GetCurrentProcess().PeakWorkingSet64;
@@ -351,6 +396,7 @@ internal static class Reader
             w.WriteNumber("unknown_objects", census.UnknownObjects);
             w.WriteNumber("errors", errors);
             w.WriteNumber("warnings", warnings);
+            if (notesMore > 0) w.WriteNumber("notes_more", notesMore);
             w.WriteNumber("ms", ms);
             w.WriteNumber("peak_rss", peak);
         });
@@ -358,7 +404,7 @@ internal static class Reader
 
     // Non-graphical objects by type, found from the root dictionary down.
     // Bounded in depth and by handle, so a cycle in a damaged file ends.
-    private static void Walk(CadDictionary? dict, SortedDictionary<string, (long, bool)> into, HashSet<ulong> seen, int depth)
+    private static void Walk(CadDictionary? dict, SortedDictionary<string, (long, bool, long)> into, HashSet<ulong> seen, int depth)
     {
         if (dict is null || depth > 32 || !seen.Add(dict.Handle)) return;
         foreach (var o in dict)
@@ -366,12 +412,45 @@ internal static class Reader
             if (o is null) continue;
             var unknown = o.GetType().Name.StartsWith("Unknown", StringComparison.Ordinal);
             var name = o.ObjectName ?? o.GetType().Name;
-            var (count, _) = into.GetValueOrDefault(name);
-            into[name] = (count + 1, unknown);
+            var (count, _, defaults) = into.GetValueOrDefault(name);
+            into[name] = (count + 1, unknown, defaults + (IsDefault(o, depth) ? 1 : 0));
             if (o is CadDictionary child) Walk(child, into, seen, depth + 1);
             else if (o.XDictionary is { } x) Walk(x, into, seen, depth + 1);
         }
     }
+
+    // The objects every drawing carries and a CAD program makes again when a
+    // file lacks them: the three default materials, and AutoCAD's standard
+    // dictionaries of the root. What those dictionaries hold is counted on
+    // its own. The DXF writer leaves out empty dictionaries and the material
+    // dictionary, so a DXF copy is judged by the other objects.
+    private static readonly HashSet<string> DefaultMaterials = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Global", "ByLayer", "ByBlock",
+    };
+
+    private static readonly HashSet<string> StandardDictionaries = new(StringComparer.Ordinal)
+    {
+        CadDictionary.AcadColor, CadDictionary.AcadGroup, CadDictionary.AcadLayout, CadDictionary.AcadMaterial,
+        CadDictionary.AcadSortEnts, CadDictionary.AcadMLeaderStyle, CadDictionary.AcadMLineStyle,
+        CadDictionary.AcadTableStyle, CadDictionary.AcadPlotSettings, CadDictionary.AcadPlotStyleName,
+        CadDictionary.VariableDictionary, CadDictionary.AcadScaleList, CadDictionary.AcadVisualStyle,
+        CadDictionary.AcadImageDict, CadDictionary.AcadFieldList,
+    };
+
+    // The records AutoCAD hangs on every material, the defaults included.
+    private static readonly HashSet<string> MaterialTiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BUMPTILE", "DIFFUSETILE", "OPACITYTILE", "REFLECTIONTILE", "REFRACTIONTILE", "SPECULARTILE",
+    };
+
+    private static bool IsDefault(NonGraphicalObject o, int depth) => o switch
+    {
+        Material m => DefaultMaterials.Contains(m.Name ?? "")
+            && (m.XDictionary is null || m.XDictionary.All(x => x is XRecord && MaterialTiles.Contains(x.Name ?? ""))),
+        CadDictionary d => depth == 0 && StandardDictionaries.Contains(d.Name ?? "") && d.XDictionary is null,
+        _ => false,
+    };
 
     public static string KindOf(Entity e) => e switch
     {
