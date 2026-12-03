@@ -8,6 +8,7 @@ import {
   layoutOf,
   type P3,
 } from '../model/drawing.ts';
+import { familiesOf, VIEW_SUPPORT } from '../model/families.ts';
 import {
   apply,
   type Box,
@@ -22,7 +23,7 @@ import { collectTexts, type TextItem } from '../model/texts.ts';
 import { insertScale, viewportScale } from '../model/unit-evidence.ts';
 import { metres, unitsOf } from '../model/units.ts';
 import { walk } from '../model/world.ts';
-import { listOutput, type Row } from '../output/views.ts';
+import { countLine, listOutput, plural, type Row } from '../output/views.ts';
 import {
   CURVES,
   elevationFields,
@@ -147,6 +148,9 @@ export async function layers(input: CommandInput): Promise<string> {
 }
 
 export async function blocks(input: CommandInput): Promise<string> {
+  const by = str(input.values, 'by');
+  if (by !== undefined && by !== 'family')
+    throw usage('--by takes family: block names grouped by family and view.');
   const { path, drawing: d } = await load(input, fileArg(input), true);
   const inserts = new Map<string, number>();
   for (const e of d.entities)
@@ -174,6 +178,7 @@ export async function blocks(input: CommandInput): Promise<string> {
     .sort((a, b) => b.inserts - a.inserts || a.name.localeCompare(b.name));
   const limit = positiveInt(input.values, 'limit', 20);
   const full = input.values.full === true;
+  if (by) return familyOutput(input, rows, limit, full);
   const shown = full ? rows : rows.slice(0, limit);
   const saved = save(input.io, str(input.values, 'save'), { blocks: rows });
   return listOutput({
@@ -468,6 +473,87 @@ function insideBox(p: readonly number[] | undefined, box: Box): boolean {
   );
 }
 
+/** `blocks --by family`: names grouped by family, with inserts per view. */
+function familyOutput(
+  input: CommandInput,
+  blockRows: ReadonlyArray<{ name: string; inserts: number }>,
+  limit: number,
+  full: boolean,
+): string {
+  const named = familiesOf(blockRows.map((b) => b.name));
+  const families = new Map<
+    string,
+    { names: string[]; views: Map<string, number>; inserts: number }
+  >();
+  const views = new Map<string, { blocks: number; inserts: number }>();
+  for (const b of blockRows) {
+    const { family, view } = named.get(b.name) ?? {
+      family: b.name,
+      view: null,
+    };
+    const f = families.get(family) ?? {
+      names: [],
+      views: new Map<string, number>(),
+      inserts: 0,
+    };
+    families.set(family, f);
+    f.names.push(b.name);
+    f.inserts += b.inserts;
+    if (view === null) continue;
+    f.views.set(view, (f.views.get(view) ?? 0) + b.inserts);
+    const v = views.get(view) ?? { blocks: 0, inserts: 0 };
+    views.set(view, v);
+    v.blocks += 1;
+    v.inserts += b.inserts;
+  }
+  const byCount = <T>(m: Map<string, T>, n: (v: T) => number) =>
+    [...m].sort((a, b) => n(b[1]) - n(a[1]) || a[0].localeCompare(b[0]));
+  const rows = byCount(families, (f) => f.inserts).map(([family, f]) => {
+    const perView = byCount(f.views, (n) => n);
+    return {
+      family,
+      views: perView.length
+        ? perView.map(([v, n]) => `${v}: ${n}`).join(', ')
+        : null,
+      view_inserts: perView.length ? Object.fromEntries(perView) : null,
+      inserts: f.inserts,
+      blocks: f.names.length,
+      names: f.names,
+    };
+  });
+  const viewRows = byCount(views, (v) => v.blocks).map(([view, v]) => ({
+    view,
+    ...v,
+  }));
+  const shown = full ? rows : rows.slice(0, limit);
+  const saved = save(input.io, str(input.values, 'save'), {
+    views: viewRows,
+    families: rows.map(({ view_inserts, ...r }) => ({
+      ...r,
+      views: view_inserts,
+    })),
+  });
+  return listOutput({
+    key: 'families',
+    summary: `${countLine(shown.length, rows.length, 'family', 'families')} from ${plural(blockRows.length, 'block')}, ${plural(viewRows.length, 'view')}`,
+    head: { views: viewRows, ...(saved ? { saved } : {}) },
+    rows: shown.map((r) => ({ ...r, names: r.names.join('; ') })),
+    columns: [
+      'family',
+      'views',
+      'inserts',
+      'blocks',
+      ...(full ? ['names'] : []),
+    ],
+    help: [
+      `A family is a block name without its trailing -<id>-<view>. A view is a suffix ${VIEW_SUPPORT} or more names share, or any suffix of a family found that way. This is a guess from names: check them with --full`,
+      'Run `cad-axi query <file> --count --match <family> --region <view box>` to count one view on the sheet',
+    ],
+    full,
+    narrower: '--match or --limit',
+  });
+}
+
 // Count mode can return a row for every block and region pair, even for an empty drawing.
 const MAX_BLOCK_COUNTS = 100_000;
 
@@ -480,12 +566,33 @@ export async function query(input: CommandInput): Promise<string> {
     region,
     box: parseBox(region, 'region'),
   }));
-  if (count && !blocks.size)
-    throw usage('--count needs at least one --block <name>.');
+  const matches = [...new Set(list(input.values, 'match'))];
+  for (const m of matches) {
+    if (!m.trim()) throw usage('--match needs some text of a block name.');
+    if ([...m].length > 200)
+      throw usage('--match is limited to 200 characters.');
+  }
+  if (count && !blocks.size && !matches.length)
+    throw usage('--count needs at least one --block <name> or --match <text>.');
   if (count && blocks.size * Math.max(1, regions.length) > MAX_BLOCK_COUNTS)
     throw usage(
       `--count takes up to ${MAX_BLOCK_COUNTS} block and region pairs.`,
     );
+  const lowered = matches.map((m) => m.toLowerCase());
+  const matchedBy = new Map<string, string[]>();
+  /** The --match texts a block name holds, case ignored. */
+  const matching = (name: string): string[] => {
+    let hit = matchedBy.get(name);
+    if (!hit) {
+      const lower = name.toLowerCase();
+      hit = matches.filter((_, i) => lower.includes(lowered[i] as string));
+      matchedBy.set(name, hit);
+    }
+    return hit;
+  };
+  const picked = (name: string | undefined) =>
+    name !== undefined &&
+    (blocks.has(name) || (matches.length > 0 && matching(name).length > 0));
   const types = new Set(list(input.values, 'type').map((t) => t.toUpperCase()));
   const layers = list(input.values, 'layer');
   if (layers.some((layer) => !layer.trim()))
@@ -518,7 +625,10 @@ export async function query(input: CommandInput): Promise<string> {
     const e = item.e;
     if (types.size && !types.has(e.kind)) continue;
     if (wanted.size && !wanted.has(e.layer)) continue;
-    if (blocks.size && !(e.kind === 'INSERT' && e.block && blocks.has(e.block)))
+    if (
+      (blocks.size || matches.length) &&
+      !(e.kind === 'INSERT' && picked(e.block))
+    )
       continue;
     if (handles.size && !handles.has(e.h)) continue;
     const p = anchor(e);
@@ -577,25 +687,59 @@ export async function query(input: CommandInput): Promise<string> {
       'No entity of that space has that handle. Run `cad-axi query <file>` for handles.',
     );
   if (count) {
+    // Named blocks always get rows; a matched name only when it is inserted.
+    const totals = new Map<string, number>();
+    for (const { counts } of countRegions)
+      for (const [name, n] of counts)
+        totals.set(name, (totals.get(name) ?? 0) + n);
+    const matched = [...totals.keys()]
+      .filter((name) => !blocks.has(name) && matching(name).length)
+      .sort(
+        (a, b) =>
+          (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || a.localeCompare(b),
+      );
+    const names = [...blocks, ...matched];
     const counts = countRegions.flatMap(({ region, counts }) =>
-      [...blocks].map((block) => ({
+      names.map((block) => ({
         block,
         region,
         inserts: counts.get(block) ?? 0,
       })),
     );
+    const matchCounts = matches.flatMap((match) =>
+      countRegions.map(({ region, counts }) => {
+        let inserts = 0;
+        let blocks = 0;
+        for (const [name, n] of counts)
+          if (n > 0 && matching(name).includes(match)) {
+            inserts += n;
+            blocks += 1;
+          }
+        return { match, region, inserts, blocks };
+      }),
+    );
     const shown = full ? counts : counts.slice(0, limit);
     const saved = save(input.io, str(input.values, 'save'), {
+      ...(matches.length ? { match_counts: matchCounts } : {}),
       block_counts: counts,
     });
     return listOutput({
       key: 'block_counts',
       summary: `${shown.length} of ${counts.length} block count rows`,
-      head: { space, ...(saved ? { saved } : {}) },
+      head: {
+        space,
+        ...(matches.length ? { match_counts: matchCounts } : {}),
+        ...(saved ? { saved } : {}),
+      },
       rows: shown,
       columns: ['block', 'region', 'inserts'],
       help: [
         'Run `cad-axi query <file> --block <name>` for individual inserts',
+        ...(matches.length
+          ? [
+              'Run `cad-axi blocks <file> --by family` to see how the matched names group by view',
+            ]
+          : []),
       ],
       full,
       narrower: '--block, --region or --limit',
