@@ -6,3 +6,4 @@
 - `check` exits 1 if any check fails and prints every verdict.
 - Reading a DWG that declares encrypted data or properties now reports `encrypted`.
 - `info` and `blocks --full` report whether a local reference file is present, missing or unchecked.
+- Full and saved queries include XYZ vertices for lines and polylines, plus the bulges and normal for 2D polylines.

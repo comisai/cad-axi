@@ -120,3 +120,5 @@ cad-axi convert plan.dwg --out plan-2013.dwg --as 2013
 ```
 
 If a DWG returns `encrypted`, ask for a copy saved without password protection. This verdict uses the security flags in the R2004 and later DWG header.
+
+Use `cad-axi query plan.dwg --handle <h> --full` to inspect the endpoints of a line or the ordered vertices of a polyline. Use `--save vertices.json` to export all matching rows. Coordinates are world XYZ in drawing units. A 2D polyline also reports its normal, closure flag and the signed bulge from each vertex to the next in its stored plane.
