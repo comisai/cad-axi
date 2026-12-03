@@ -371,8 +371,8 @@ function refuse(d: Drawing, format: 'dwg' | 'dxf', version: string): void {
       ...(pf.losses.length && pf.dxfOnly.length
         ? { dxf_only: named(pf.dxfOnly) }
         : {}),
-      ...(pf.losses.some((l) => l.unknown)
-        ? { unknown_types: unknownTypes(pf.losses) }
+      ...([...pf.losses, ...pf.dxfOnly].some((l) => l.unknown)
+        ? { unknown_types: unknownTypes([...pf.losses, ...pf.dxfOnly]) }
         : {}),
     },
   );

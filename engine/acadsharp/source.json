@@ -1,0 +1,12 @@
+{
+  "acadsharp": {
+    "repo": "https://github.com/DomCR/ACadSharp.git",
+    "version": "3.8.67",
+    "commit": "53abe12d6cea66b2eacab89eaf5da79cc68ef148"
+  },
+  "csutilities": {
+    "repo": "https://github.com/DomCR/CSUtilities.git",
+    "commit": "19ed548e34623a07cc440bb1dae080cd94e6b076"
+  },
+  "patches": ["unknown-objects.patch"]
+}

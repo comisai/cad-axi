@@ -3,8 +3,10 @@ Copyright (c) 2026 cad-axi contributors. MIT License; see LICENSE.
 
 The package includes, unmodified or compiled in:
 - ACadSharp 3.8.67 (https://github.com/DomCR/ACadSharp), MIT License,
-  Copyright (c) 2021 Albert Domenech, compiled into the engine, with the
-  CSUtilities code it includes (MIT License);
+  Copyright (c) 2021 Albert Domenech, compiled into the engine from its
+  source with a small patch of this project's (engine/acadsharp/), with the
+  CSUtilities code it includes (https://github.com/DomCR/CSUtilities, MIT
+  License);
 - the .NET runtime parts that NativeAOT links into the engine
   (https://github.com/dotnet/runtime), MIT License, Copyright (c) .NET
   Foundation and Contributors;

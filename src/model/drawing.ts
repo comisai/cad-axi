@@ -30,6 +30,11 @@ export interface ObjectCount {
    * dictionaries of the root that hold nothing else. Absent when none.
    */
   defaults?: number;
+  /**
+   * How many of the unknown ones the engine kept as they were read from a
+   * DWG file, which a DWG copy of the same version carries. Absent when none.
+   */
+  raw?: number;
 }
 
 export interface Layer {
@@ -255,15 +260,27 @@ export interface ObjectContent {
   sig?: string;
   /** SORTENTSTABLE: [entity handle, sort handle]. */
   pairs?: Array<[string, string]>;
+  /**
+   * An object of a type the CAD library does not read, kept as it was read
+   * from a DWG file: `sig` is a digest of its bytes.
+   */
+  raw?: true;
+  /** For `raw`: how many handles it refers to that the drawing does not hold. */
+  miss?: number;
 }
 
 export interface ClassInfo {
   name: string;
   cpp: string;
   app: string;
+  /** The count the file states, which can include objects since erased. */
   instances: number;
+  /** How many objects of it the drawing holds, which a copy must keep. */
+  live?: number;
   entity: boolean;
   unknown: number;
+  /** Objects of it the engine kept as read, which a same-version DWG copy carries. */
+  raw?: number;
 }
 
 export interface Drawing {

@@ -115,12 +115,28 @@ export function keepsVisualStyles(from: string, to: string): boolean {
   return from === to || (from >= 'AC1027' && to >= 'AC1027');
 }
 
+/** The `--as` name of each version code a copy can be written as. */
+const RELEASES: Record<string, string> = {
+  AC1032: '2018',
+  AC1027: '2013',
+  AC1024: '2010',
+  AC1021: '2007',
+  AC1018: '2004',
+  AC1015: '2000',
+};
+
 export interface Loss {
   name: string;
   count: number;
   what: 'entity' | 'class' | 'object';
   /** An object type the CAD library does not know: no copy can keep it. */
   unknown?: true;
+  /**
+   * With `unknown`: the engine kept every object of the type as it was read,
+   * so a DWG copy of the drawing's own version carries them, and only a DXF
+   * copy or another version loses them.
+   */
+  sameVersion?: true;
 }
 
 /**
@@ -177,13 +193,19 @@ function splinesLosingFit(d: Drawing): number {
 
 /** How a message names what only a DXF copy drops. */
 export function dxfDrops(list: readonly Loss[]): string {
-  const what = list.every((l) => l.name.startsWith('MATERIAL'))
+  const unknown = list.filter((l) => l.unknown);
+  const other = list.filter((l) => !l.unknown);
+  const what = other.every((l) => l.name.startsWith('MATERIAL'))
     ? 'drop its own materials'
     : 'not keep';
-  return `${what}: ${list
-    .slice(0, 4)
-    .map((l) => `${l.name} (${l.count})`)
-    .join(', ')}${list.length > 4 ? ', …' : ''}`;
+  const named = other.length
+    ? `${what}: ${other
+        .slice(0, 4)
+        .map((l) => `${l.name} (${l.count})`)
+        .join(', ')}${other.length > 4 ? ', …' : ''}`
+    : '';
+  if (!unknown.length) return named;
+  return `${named ? `${named}, nor ` : 'not keep '}objects the CAD library cannot read: ${unknownTypes(unknown)}`;
 }
 
 /**
@@ -230,29 +252,53 @@ export function preflight(
   }
   // An entity class is judged by its entities' kind above.
   // A class whose objects the library read as unknown, or an unknown object
-  // found in a dictionary, is a type no copy can keep.
+  // found in a dictionary, is a type the library does not know. The engine
+  // keeps such objects from a DWG file as they were read: when it kept every
+  // one of a type, a DWG copy of the same version carries them, and only a
+  // DXF copy or another version loses them. Otherwise no copy keeps them.
   const unknownNames = new Set([
     ...d.classes.filter((c) => !c.entity && c.unknown > 0).map((c) => c.name),
     ...d.objects.filter((o) => o.unknown).map((o) => o.name),
   ]);
-  const flag = (name: string) =>
-    unknownNames.has(name) ? { unknown: true as const } : {};
+  const rawWhole = new Set([
+    ...d.classes
+      .filter(
+        (c) =>
+          (c.raw ?? 0) > 0 &&
+          (c.raw ?? 0) >= c.unknown &&
+          (c.raw ?? 0) >= (c.live ?? c.instances),
+      )
+      .map((c) => c.name),
+  ]);
+  for (const c of d.classes)
+    if (unknownNames.has(c.name) && (c.raw ?? 0) < c.unknown)
+      rawWhole.delete(c.name);
+  for (const o of d.objects)
+    if (o.unknown && (o.raw ?? 0) < o.count) rawWhole.delete(o.name);
+  const sameDwg =
+    !fromDxf && format === 'dwg' && (!version || version === d.header.version);
+  // What an unknown type carried as read costs this copy: nothing, or a
+  // loss only a DXF copy or only another version has.
+  const unknownLoss = (loss: Loss): void => {
+    if (!unknownNames.has(loss.name)) {
+      losses.push(loss);
+      return;
+    }
+    if (fromDxf || !rawWhole.has(loss.name)) {
+      losses.push({ ...loss, unknown: true });
+      return;
+    }
+    if (sameDwg) return;
+    const kept: Loss = { ...loss, unknown: true, sameVersion: true };
+    if (format === 'dxf') dxfOnly.push(kept);
+    else losses.push(kept);
+  };
   for (const c of d.classes)
     if (c.instances > 0 && !c.entity && !VERIFIED_CLASSES.has(c.name))
-      losses.push({
-        name: c.name,
-        count: c.instances,
-        what: 'class',
-        ...flag(c.name),
-      });
+      unknownLoss({ name: c.name, count: c.instances, what: 'class' });
   for (const o of d.objects)
     if (o.unknown || !VERIFIED_OBJECTS.has(o.name))
-      losses.push({
-        name: o.name,
-        count: o.count,
-        what: 'object',
-        ...flag(o.name),
-      });
+      unknownLoss({ name: o.name, count: o.count, what: 'object' });
     else if (DWG_ONLY_OBJECTS.has(o.name) && o.count > 0) {
       const loss: Loss = {
         name: `${o.name} (in DXF)`,
@@ -272,13 +318,18 @@ export function preflight(
           what: 'object',
         });
     }
-  const seen = new Set<string>();
-  const unique = losses.filter((l) => {
-    const k = l.name;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+  const once = (list: Loss[]) => {
+    const seen = new Set<string>();
+    return list.filter((l) => {
+      if (seen.has(l.name)) return false;
+      seen.add(l.name);
+      return true;
+    });
+  };
+  const unique = once(losses);
+  const dxfOnce = once(dxfOnly);
+  dxfOnly.length = 0;
+  dxfOnly.push(...dxfOnce);
   unique.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   dxfOnly.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   if (!unique.length && !dxfOnly.length)
@@ -294,8 +345,9 @@ export function preflight(
       .map((l) => `${l.name} (${l.count})`)
       .join(', ')}${list.length > 4 ? ', …' : ''}`;
   // Object types the library does not know are named in plain words first:
-  // no version or format of the copy keeps them.
-  const unknown = unique.filter((l) => l.unknown);
+  // those no copy keeps, then those only a DWG of the same version keeps.
+  const unknown = unique.filter((l) => l.unknown && !l.sameVersion);
+  const ownVersion = unique.filter((l) => l.sameVersion);
   const other = unique.filter((l) => !l.unknown);
   const why = [
     ...(unknown.length
@@ -303,9 +355,14 @@ export function preflight(
           `it holds objects the CAD library cannot read, which no copy can keep: ${unknownTypes(unknown)}`,
         ]
       : []),
+    ...(ownVersion.length
+      ? [
+          `it holds objects the CAD library cannot read, which only a DWG copy of its own version keeps: ${unknownTypes(ownVersion)}`,
+        ]
+      : []),
     ...(other.length
       ? [
-          `it holds ${unknown.length ? `${other.length} other` : other.length} kind${other.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(other)}`,
+          `it holds ${unknown.length || ownVersion.length ? `${other.length} other` : other.length} kind${other.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(other)}`,
         ]
       : []),
     ...(dxfOnly.length
@@ -314,9 +371,11 @@ export function preflight(
   ].join('; ');
   const advice = unknown.length
     ? 'draw the changes as an overlay with `create --like <file>`, written as DWG, or as DXF with `--out <name>.dxf`'
-    : unique.length
+    : other.length
       ? 'draw changes as an overlay with `create --like`'
-      : 'write a DWG instead';
+      : ownVersion.length
+        ? `write a DWG of its own version instead, with \`--as ${RELEASES[d.header.version] ?? d.header.version}\``
+        : 'write a DWG instead';
   return {
     editable: false,
     reason: `${why}; ${advice}`,

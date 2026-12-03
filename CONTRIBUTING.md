@@ -4,9 +4,10 @@ Thank you for helping. The plans in `docs/` say what cad-axi does and why; the d
 
 ## Building the engine
 
-The engine is C# on ACadSharp, published with NativeAOT. You need the .NET SDK pinned in `engine/global.json`, and clang and zlib for NativeAOT. Without them locally, `scripts/engine-dev.Dockerfile` builds an image that has them:
+The engine is C# on ACadSharp, published with NativeAOT. You need the .NET SDK pinned in `engine/global.json`, and clang and zlib for NativeAOT. Without them locally, `scripts/engine-dev.Dockerfile` builds an image that has them. The engine is built against ACadSharp's source at a pinned commit with a small patch of cad-axi's (`engine/acadsharp/README.md`); fetch it first, with git on the path:
 
 ```sh
+node scripts/fetch-acadsharp.mjs
 cd engine
 dotnet restore --locked-mode
 dotnet publish -c Release -r linux-x64 --no-restore -o out/linux-x64     # or linux-arm64

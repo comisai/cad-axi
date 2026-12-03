@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ACadSharp, built from its source with the patches in this folder
+       (README.md). `node scripts/fetch-acadsharp.mjs` puts the source in
+       src/. Only the target the engine needs is built: no package, no
+       signing, and none of the library's own tests. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ACadSharp</AssemblyName>
+    <RootNamespace>ACadSharp</RootNamespace>
+    <Version>3.8.67</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <Deterministic>true</Deterministic>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- The library's own code warnings are its maintainers' to see, not
+         ours: only errors stop the build. -->
+    <WarningLevel>0</WarningLevel>
+    <RunAnalyzers>false</RunAnalyzers>
+    <NoWarn>$(NoWarn);CS1591;CS0618;CS8632;SYSLIB0001;SYSLIB0051</NoWarn>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Lib>$(MSBuildThisFileDirectory)src/ACadSharp/src/</Lib>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(Lib)ACadSharp/**/*.cs" Exclude="$(Lib)ACadSharp/bin/**;$(Lib)ACadSharp/obj/**" />
+  </ItemGroup>
+
+  <Import Project="$(Lib)CSUtilities/CSMath/CSMath.projitems" Condition="Exists('$(Lib)CSUtilities/CSMath/CSMath.projitems')" />
+  <Import Project="$(Lib)CSUtilities/CSUtilities/CSUtilities.projitems" Condition="Exists('$(Lib)CSUtilities/CSUtilities/CSUtilities.projitems')" />
+
+  <Target Name="RequireAcadSharpSource" BeforeTargets="CollectPackageReferences;BeforeBuild">
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)src/.stamp')"
+           Text="The ACadSharp source is missing: run `node scripts/fetch-acadsharp.mjs` first." />
+  </Target>
+
+</Project>

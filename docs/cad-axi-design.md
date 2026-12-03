@@ -79,7 +79,7 @@ Drawings made with vertical products (AutoCAD Architecture, MEP, Civil 3D, Plant
 - **Bash is the interface.** A capability is a command plus a skill. Comis writes a new AXI only where no CLI or MCP path exists. None exists here: the search found no open tool that opens, edits and saves a DWG headlessly on Linux. The nearest, `dwg-mcp-server`, keeps edits "in memory" and never saves them ([dwg-mcp-server](https://github.com/dimitrovakulenko/dwg-mcp-server)).
 - **Skills hold the trade.** The tool reads geometry and text. The skill knows what a bill of quantities is and which layer is sewer.
 - **Claim nothing unmeasured.** A length the file does not support is absent, not estimated.
-- **Every dependency is attack surface.** The front end has one runtime dependency, the TOON encoder, pinned exactly. The engine has one, ACadSharp, pinned exactly and compiled in.
+- **Every dependency is attack surface.** The front end has one runtime dependency, the TOON encoder, pinned exactly. The engine has one, ACadSharp, built from its source at a pinned commit, with a small patch of cad-axi's that keeps the objects it does not read (`engine/acadsharp/README.md`), and compiled in.
 - **Licences.** The Comis licence check accepts MIT, Apache-2.0, BSD, ISC, MPL-2.0 and LGPL, and "GPL library licences still fail". Copyleft code enters Comis only as a named, unmodified, separately run program that the owner approves for one pack and one version.
 - **Supply chain.** Comis installs an AXI only from its npm lock, pinned by integrity, and only when npm's signed provenance shows that a workflow of the AXI's recorded public repository built the exact tarball. A locked version younger than seven days needs a dated exception.
 - **Runtimes.** The workbench has Node and Python on Debian. It has no .NET, Java or Go runtime.
@@ -167,7 +167,7 @@ flowchart LR
 ```
 
 - **The front end** (`src/`) is a Node program, TypeScript run directly by Node, with the AXI runtime shared in shape with `drawing-axi`, `ituran-axi` and `priority-axi`: strict parsing against one command table, TOON with size bounds, text safety, `COMIS_DEADLINE`.
-- **The engine** (`engine/`) is a small C# program on a pinned ACadSharp version. It has four verbs (§6). It knows nothing about trades, TOON or AXI conventions.
+- **The engine** (`engine/`) is a small C# program on a pinned ACadSharp version, patched (`engine/acadsharp/`). It has four verbs (§6). It knows nothing about trades, TOON or AXI conventions.
 - **The split** keeps engine crashes in a child process, keeps TOON on the official encoder, lets the front end bound everything it prints, and lets the engine be replaced behind the same protocol and tests.
 - **Coordinates** are drawing units in the world coordinate system, as AutoCAD shows them. 2D entities in their own coordinate system are transformed to world coordinates. `measure` converts to metres only when units are known (§8.2).
 
@@ -328,7 +328,7 @@ Every edit passes five checks.
 | `unknown_layer`, `unknown_block`, `unknown_handle` | A name or handle the file does not hold |
 | `no_overlap` | `overlap` found no shift that lays view B on view A, two shifts fit almost as well, or nothing of B lies on A at the shift |
 | `invalid_spec` | A specification or operations file fails validation; the row says which field |
-| `would_lose` | The source holds classes the writer cannot carry. `losses` is the count `info` gives; what only a DXF copy would drop is named in `dxf_only`; object types the CAD library cannot read at all are named in plain words in `unknown_types` |
+| `would_lose` | The source holds classes the writer cannot carry. `losses` is the count `info` gives; what only a DXF copy would drop is named in `dxf_only`; object types the CAD library cannot read are named in plain words in `unknown_types`, with whether only a DWG copy of the drawing's own version keeps them |
 | `exists` | The output file is already there |
 | `verify_failed` | The written file did not match what was asked |
 | `timed_out` | `COMIS_DEADLINE` came, or the engine's time limit |
