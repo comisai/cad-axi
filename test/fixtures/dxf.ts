@@ -119,6 +119,11 @@ export type Ent =
       height: number;
       viewHeight: number;
       id?: number;
+      /** The model point at the view's centre, before the target. */
+      viewCenter?: [number, number];
+      target?: Xyz;
+      /** Degrees. */
+      twist?: number;
     };
 
 export interface DxfLayer {
@@ -696,9 +701,11 @@ function entity(o: Out, e: Ent, owner: string, paper: boolean): void {
       o.g(41, e.height);
       o.g(68, 1);
       o.g(69, e.id ?? 2);
-      o.g(12, 0);
-      o.g(22, 0);
+      o.g(12, e.viewCenter?.[0] ?? 0);
+      o.g(22, e.viewCenter?.[1] ?? 0);
+      if (e.target) point(o, 17, e.target);
       o.g(45, e.viewHeight);
+      if (e.twist) o.g(51, e.twist);
       return;
     case 'INSERT': {
       const h = o.handle();

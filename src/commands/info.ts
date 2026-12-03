@@ -9,6 +9,7 @@ import { AxiError, usage } from '../errors.ts';
 import { type Drawing, layoutOf, RELEASES } from '../model/drawing.ts';
 import { unitEvidence } from '../model/unit-evidence.ts';
 import { unitsOf } from '../model/units.ts';
+import { overlaidPairs, pointText, viewportsOf } from '../model/viewports.ts';
 import { bounded, render } from '../output/toon.ts';
 import { compact, countLine, type Row, tableRow } from '../output/views.ts';
 import { VERSION } from '../version.ts';
@@ -163,6 +164,11 @@ export async function info(input: CommandInput): Promise<string> {
   const vertical = verticalClasses(d);
   const pf = preflight(d);
   const pre2007 = d.header.version < 'AC1021';
+  const full = input.values.full === true;
+  const views = viewportsOf(d);
+  const modelViews = views.filter((v) => !v.paperView);
+  const pairs = overlaidPairs(views);
+  const overlaid = new Set(pairs.flatMap((p) => [p.a, p.b]));
   const doc: Row = {
     file: name,
     format: d.header.format.toUpperCase(),
@@ -187,7 +193,10 @@ export async function info(input: CommandInput): Promise<string> {
             ? 'imperial'
             : 'unknown',
     },
-    unit_evidence: unitEvidence(d, input.values.full === true),
+    unit_evidence: unitEvidence(d, full),
+    model_views: modelViews.length
+      ? `${modelViews.length} ${modelViews.length === 1 ? 'box' : 'boxes'} shown by viewports; ${overlaid.size} print on the same place as another`
+      : null,
     ...(pre2007
       ? {
           codepage: d.header.codepage,
@@ -207,7 +216,7 @@ export async function info(input: CommandInput): Promise<string> {
     layouts: layouts.join(', '),
     entities: d.end.entities,
     kinds: kinds
-      .slice(0, input.values.full === true ? kinds.length : 12)
+      .slice(0, full ? kinds.length : 12)
       .map(([kind, count]) => ({ kind, count })),
     layers: `${d.layers.length}${frozen ? `, ${frozen} frozen` : ''}${off ? `, ${off} off` : ''}`,
     blocks: blocks.length,
@@ -237,10 +246,34 @@ export async function info(input: CommandInput): Promise<string> {
     editable_reason: pf.reason,
     read_warnings: d.end.errors + d.end.warnings || null,
   };
+  if (full && pairs.length)
+    doc.overlaid_viewports = pairs.slice(0, 100).map((p) =>
+      tableRow(
+        {
+          viewports: `${p.a.e.h} and ${p.b.e.h}`,
+          layout: p.layout,
+          overlap: `${Math.round(p.overlap * 100)}%`,
+          scale:
+            p.a.scale === p.b.scale
+              ? (p.a.scale ?? 'unknown')
+              : `${p.a.scale ?? 'unknown'} and ${p.b.scale ?? 'unknown'}`,
+          model_offset: p.offset
+            ? pointText(p.offset)
+            : 'not given: the views differ in scale or show no model box',
+        },
+        ['viewports', 'layout', 'overlap', 'scale', 'model_offset'],
+        Number.POSITIVE_INFINITY,
+      ),
+    );
   const help = [
     'Run `cad-axi layers <file>` for layers with entity counts and lengths',
     'Run `cad-axi texts <file>` for the text on the drawing',
   ];
+  if (modelViews.length && !full)
+    help.push(
+      'Run `cad-axi info <file> --full` for the model box each viewport shows and the viewports that print on the same place',
+    );
+
   if (units.metres === null)
     help.push('Run `cad-axi measure <file> --units mm` once you know the unit');
   else help.push('Run `cad-axi measure <file>` for lengths by layer');
