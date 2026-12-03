@@ -66,6 +66,15 @@ cad-axi query plan.dwg --count --block HEAD --block PIPEBLK --region -1000,-8000
 
 Read `block_counts` for one row per named block in each region, including zero counts. Without regions, the counts cover the selected space. Each count is the number of INSERT entities directly in that space, with the insert point on or inside the box. An insert in overlapping regions contributes to each region. An array insert is one entity.
 
+A sheet exported from Revit names one block per element type and view, such as `Drain - Type A-1001-PLAN`. Count a type by part of its name, one view at a time:
+
+```sh
+cad-axi blocks plan.dwg --by family
+cad-axi query plan.dwg --count --match "Drain - Type A" --region 0,0,40000,30000
+```
+
+`blocks --by family` strips a trailing `-<id>-<view>` from each name. A suffix is a view when 20 or more names share it; other suffixes of a family found that way are views too. `views` lists each view, and each family row gives its inserts per view. It is a guess from names, so check the raw names with `--full`. `query --count --match` gives `match_counts`, a total per match and region, and a `block_counts` row for each matched name that is inserted. Two views of the same floor often print on the same spot on the sheet, so count each view's region, not the whole space.
+
 Omit `--count` to extract the matching insert rows. Each matching entity appears once across all the regions. Use `--save` to keep the complete result while `--limit` controls what prints.
 
 ## Look at it

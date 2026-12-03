@@ -193,9 +193,9 @@ Streaming keeps the front end's memory bounded. It reduces records as they arriv
 | `cad-axi` | Which drawings are in this folder? Version, units, entity and layer counts, and whether each can be edited |
 | `info <file>` | What does this file hold? Version (code and release), declared insertion units and dimension, viewport and reference scale evidence, extents, layouts, entity counts by kind, code page, password flag, external references with filenames and host-relative folders where known, images and data links, opaque classes, and an `editable` verdict with its reason |
 | `layers <file>` | Name, state (on, off, frozen, locked), colour, linetype, entity count and total length |
-| `blocks <file>` | Block definitions with insert counts and attribute tags |
+| `blocks <file>` | Block definitions with insert counts and attribute tags. `--by family` groups names a Revit export writes per view (`<family>-<id>-<view>`) into one row per family, with inserts per view |
 | `texts <file>` | TEXT, MTEXT and attribute values with handle, layer and position. `--layer`, `--match`, `--region` |
-| `query <file>` | Entities by `--type`, `--layer`, `--block`, `--region` or `--handle`, with X/Y/Z scales for inserts. The source of every handle an edit names. `--count` totals INSERT entities per named block and region |
+| `query <file>` | Entities by `--type`, `--layer`, `--block`, `--region` or `--handle`, with X/Y/Z scales for inserts. The source of every handle an edit names. `--count` totals INSERT entities per named block and region. `--match <text>` takes every block whose name contains the text, case ignored, with a total per match and region |
 | `measure <file>` | Length by layer, linetype or colour, or by caller-named groups (`--group name=LAYER+LAYER`), with the part inside block inserts shown apart |
 | `runs <file> --layer …` | Connected runs, joined end to end, with the size labels beside them |
 | `render <file> --out x.svg` | A picture of model space or one layout, optionally one region and some layers |

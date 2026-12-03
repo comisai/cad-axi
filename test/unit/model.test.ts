@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import type { Entity, P3 } from '../../src/model/drawing.ts';
+import { familiesOf } from '../../src/model/families.ts';
 import {
   apply,
   conicLength,
@@ -413,5 +414,37 @@ describe('cutting a picture to a region', () => {
         ],
       ],
     );
+  });
+});
+
+describe('block families from Revit names', () => {
+  const views = (n: number, view: string) =>
+    Array.from({ length: n }, (_, i) => `Fill ${i} - T-${9000 + i}-${view}`);
+
+  it('reads a view with hyphens and a family with an id-like part', () => {
+    const named = familiesOf([
+      ...views(20, 'LEVEL-2-PLAN'),
+      'Pipe-50-Elbow - Long-1234567-LEVEL-2-PLAN',
+      'Pipe-50-Elbow - Long-V12-B-SECTION',
+      'TITLE-7-A',
+    ]);
+    assert.deepEqual(named.get('Pipe-50-Elbow - Long-1234567-LEVEL-2-PLAN'), {
+      family: 'Pipe-50-Elbow - Long',
+      view: 'LEVEL-2-PLAN',
+    });
+    // A rare suffix joins a family found through a common one.
+    assert.deepEqual(named.get('Pipe-50-Elbow - Long-V12-B-SECTION'), {
+      family: 'Pipe-50-Elbow - Long',
+      view: 'B-SECTION',
+    });
+    assert.deepEqual(named.get('TITLE-7-A'), {
+      family: 'TITLE-7-A',
+      view: null,
+    });
+  });
+
+  it('groups nothing when fewer than 20 names share a suffix', () => {
+    const named = familiesOf(views(19, 'PLAN'));
+    assert.ok([...named.values()].every((f) => f.view === null));
   });
 });
