@@ -72,6 +72,22 @@ for (const file of ['plan.dwg', 'plan.dxf']) {
       );
     });
 
+    it('uses the declared unit and refuses a conflicting assumption', async () => {
+      assert.equal(
+        (await ok('info', file, '--units', 'mm')).units_basis,
+        'stated by the file',
+      );
+      for (const args of [
+        ['info'],
+        ['layers'],
+        ['measure'],
+        ['runs', '--layer', 'SAN'],
+      ] as const) {
+        const [command, ...flags] = args;
+        await fails('usage', 2, command, file, ...flags, '--units', 'ft');
+      }
+    });
+
     it('layers: state, colour, entity count and length on each', async () => {
       const rows = rowsOf(await ok('layers', file), 'layers');
       const by = new Map(rows.map((r) => [r.name, r]));

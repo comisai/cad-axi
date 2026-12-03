@@ -51,12 +51,16 @@ export interface Units {
 }
 
 export function unitsOf(insunits: number, given: string | undefined): Units {
+  const found = INSUNITS[insunits];
   if (given !== undefined) {
     const m = Object.hasOwn(GIVEN, given) ? GIVEN[given] : undefined;
     if (m === undefined) throw usage('--units takes mm, cm, m, in or ft.');
-    return { name: given, metres: m, basis: 'given' };
+    if (!found) return { name: given, metres: m, basis: 'given' };
+    if (given !== found[0])
+      throw usage(
+        `The file states ${found[0]}. Omit --units to use the declared unit.`,
+      );
   }
-  const found = INSUNITS[insunits];
   if (!found) return { name: null, metres: null, basis: 'unknown' };
   return { name: found[0], metres: found[1], basis: 'file' };
 }
