@@ -42,6 +42,7 @@ import {
   spaceOf,
   str,
 } from './common.ts';
+import { referenceFields } from './references.ts';
 
 function fileArg(input: CommandInput): string {
   const file = input.positionals[0];
@@ -143,7 +144,7 @@ export async function layers(input: CommandInput): Promise<string> {
 }
 
 export async function blocks(input: CommandInput): Promise<string> {
-  const { drawing: d } = await load(input, fileArg(input), true);
+  const { path, drawing: d } = await load(input, fileArg(input), true);
   const inserts = new Map<string, number>();
   for (const e of d.entities)
     if (e.kind === 'INSERT' && e.block)
@@ -165,9 +166,7 @@ export async function blocks(input: CommandInput): Promise<string> {
       inserts: inserts.get(b.name) ?? 0,
       entities: b.entities,
       attributes: b.attributes.join(', ') || null,
-      ...(b.external
-        ? { file: b.xref_file ?? null, folder: b.xref_folder ?? null }
-        : {}),
+      ...(b.external ? referenceFields(path, b) : {}),
     }))
     .sort((a, b) => b.inserts - a.inserts || a.name.localeCompare(b.name));
   const limit = positiveInt(input.values, 'limit', 20);
@@ -187,7 +186,9 @@ export async function blocks(input: CommandInput): Promise<string> {
       'inserts',
       'entities',
       'attributes',
-      ...(full && shown.some((row) => 'file' in row) ? ['file', 'folder'] : []),
+      ...(full && shown.some((row) => 'file' in row)
+        ? ['file', 'folder', 'availability']
+        : []),
     ],
     help: rows.length
       ? [

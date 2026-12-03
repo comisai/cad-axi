@@ -63,7 +63,12 @@ for (const file of ['plan.dwg', 'plan.dxf']) {
       );
       assert.equal(doc.editable, 'yes');
       assert.deepEqual(rowsOf(doc, 'xrefs'), [
-        { name: 'BASE', file: 'base.dwg', folder: null },
+        {
+          name: 'BASE',
+          file: 'base.dwg',
+          folder: null,
+          availability: 'unchecked',
+        },
       ]);
       assert.doesNotMatch(
         JSON.stringify(doc),

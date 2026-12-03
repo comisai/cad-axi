@@ -181,7 +181,12 @@ it('info and query expose header, dimension, viewport and reference unit evidenc
     /Sheet.*paper\/model 0.05/,
   );
   assert.deepEqual(rowsOf(info, 'xrefs'), [
-    { name: 'GRID', file: 'never-opened.dwg', folder: '.' },
+    {
+      name: 'GRID',
+      file: 'never-opened.dwg',
+      folder: '.',
+      availability: 'missing',
+    },
   ]);
 });
 

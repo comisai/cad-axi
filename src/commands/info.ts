@@ -23,6 +23,8 @@ import {
   str,
 } from './common.ts';
 
+import { referenceFields } from './references.ts';
+
 export const DESCRIPTION =
   'Read, create and edit CAD drawings in DWG and DXF files: layers, blocks, text, lengths, runs and sizes';
 
@@ -142,7 +144,7 @@ export async function home(input: CommandInput): Promise<string> {
 export async function info(input: CommandInput): Promise<string> {
   const file = input.positionals[0];
   if (!file) throw usage('Missing <file>.');
-  const { name, bytes, drawing: d } = await load(input, file, 'units');
+  const { name, path, bytes, drawing: d } = await load(input, file, 'units');
   const units = unitsOf(d.header.insunits, str(input.values, 'units'));
   const declared = unitsOf(d.header.insunits, undefined);
   const layouts = d.header.layouts.map((l) => {
@@ -150,7 +152,9 @@ export async function info(input: CommandInput): Promise<string> {
     return `${l.name} (${block?.entities ?? 0})`;
   });
   const kinds = [...d.kinds.entries()].sort((a, b) => b[1] - a[1]);
-  const xrefs = [...d.blocks.values()].filter((b) => b.external);
+  const xrefs = [...d.blocks.values()]
+    .filter((b) => b.external)
+    .map((b) => ({ name: b.name, ...referenceFields(path, b) }));
   const blocks = [...d.blocks.values()].filter(
     (b) => !b.layout && !b.anonymous && !b.external,
   );
@@ -247,17 +251,15 @@ export async function info(input: CommandInput): Promise<string> {
       build: (shown, fieldLimit) => {
         const record = compact(doc, fieldLimit) as Row;
         if (shown)
-          record.xrefs = xrefs.slice(0, shown).map((ref) =>
-            tableRow(
-              {
-                name: ref.name,
-                file: ref.xref_file,
-                folder: ref.xref_folder,
-              },
-              ['name', 'file', 'folder'],
-              fieldLimit,
-            ),
-          );
+          record.xrefs = xrefs
+            .slice(0, shown)
+            .map((ref) =>
+              tableRow(
+                ref,
+                ['name', 'file', 'folder', 'availability'],
+                fieldLimit,
+              ),
+            );
         if (shown < xrefs.length)
           record.xrefs_shown = `${shown} of ${xrefs.length}. Use --full or cad-axi blocks <file> --match <name> --full.`;
         return render(record, help);

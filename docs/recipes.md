@@ -12,7 +12,7 @@ Read `declared_units` first. When it says `not stated`, compare a dimension's dr
 
 `cad-axi query <file> --space all --type DIMENSION --type VIEWPORT --type INSERT` shows the underlying entities and handles. INSERT rows show the block name and X, Y and Z scale in `detail`. Use `--full` for separate fields or `--save` for each scale as an array of three numbers. Read `vertical_products` and `opaque` to check whether the owner needs to send an "Export to AutoCAD" copy for objects the tool cannot read.
 
-Read `xrefs` for each external reference's block name, filename and folder relative to the host drawing. A folder of `.` means the host folder. Use `--full` for the complete list within the output limit.
+Read `xrefs` for each external reference's block name, filename and folder relative to the host drawing. A folder of `.` means the host folder. Read `availability` for a local reference: `present` or `missing`. Paths outside the drawing folder, symlinks and inaccessible paths report `unchecked`. Takeoffs use only the host geometry, even when a reference is present. Use `--full` for the complete list within the output limit.
 
 ## Which layers hold pipe, and how much?
 
