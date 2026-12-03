@@ -58,6 +58,8 @@ cad-axi runs plan.dwg --layer F --layer CW
 
 A tag set away from its pipe sizes it through a leader line on the tag's layer; those rows read `label (leader)`. Measure the centre-line layer where a pipe is drawn by its two edges and a centre line.
 
+Some programs, Revit among them, draw a pipe that turns up or down, or ends, as an X on the centre-line layer: two equal lines under 0.5 m crossing at their midpoints. `measure` and `runs` leave each such pair out of lengths and runs and say so in `marks`, for example `3 crossing pairs (0.9 m) left out`. `--full` lists the handles of each pair under `mark_pairs`, and `--save` writes them under `marks`. Pass `--keep-marks` to count them as pipe.
+
 A label with a system code, such as `F-Ø3"`, sizes only runs of the group with that code. A label as close to two groups' runs sizes neither. An unlabelled run stays unsized: read it on the drawing; never guess.
 
 ## Systems that span several layers

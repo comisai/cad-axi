@@ -4,9 +4,13 @@
 
 ### Changed output that callers read
 
+- `measure` (every `--by`) and `runs` leave X marks at pipe ends out of lengths and runs, so lengths on a centre-line layer that holds them are shorter than in 0.2.3. A `marks` line counts them per group, `--full` adds `mark_pairs` and `--save` adds `marks`, and the help adds one line. `--keep-marks` gives the 0.2.3 lengths.
+
 - `editable` can now be `yes` for a DWG with visual styles, xrecords, images and draw order. `editable_reason` and `would_lose` name object types the CAD library cannot read first, in plain words, and `would_lose` adds `unknown_types`. Class records count those objects in `unknown`. The verify step can fail `verify_failed` with `objects` for a changed visual style, xrecord, image object or draw-order table.
 
 ### All changes
+
+- Revit draws a pipe that turns up or down, or ends, as an X on the centre-line layer: two equal short lines crossing at their midpoints. `measure` and `runs` counted them as pipe. They now find such crossing pairs (two LINEs on one layer, of equal length within 1 %, each under 0.5 m, midpoints within 1 % of their length, perpendicular within 3°), leave them out, and say so: `marks: 3 crossing pairs (0.9 m) left out`. `--full` lists the handles of each pair, and `--keep-marks` keeps them.
 
 - `edit` and `convert` keep visual styles, xrecords (the extra records exporters and AutoCAD hang in dictionaries and on entities), raster images with their definitions, reactors and raster variables, and draw-order tables, so a DWG that holds them is no longer refused for them. The engine reads the content of each such object, and the check after a write compares every one, by handle, with the source: a write that changes or drops one fails `verify_failed`, with `objects`. An image's definition path is part of that content; it is never opened. A deleted entity takes its own records and its draw-order place with it. `move` now moves an image.
 - They are carried between DWG files only: a DXF copy or a DXF source of them is refused with `would_lose`, as `VISUALSTYLE (in DXF)`, `XRECORD (in DXF)`, `IMAGE (in DXF)` and so on. A visual style keeps its content only within one version or between 2013 and 2018, so a copy to 2010 or earlier of a drawing that holds visual styles is refused as `VISUALSTYLE (in another version)`.

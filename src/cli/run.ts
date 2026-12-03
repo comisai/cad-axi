@@ -71,6 +71,11 @@ const AS: FlagSpec = {
 const SOURCE = { 'max-bytes': MAX_BYTES_FLAG };
 /** A command that only reads may reuse a kept read of its file. */
 const READ = { ...SOURCE, 'no-cache': NO_CACHE_FLAG };
+const KEEP_MARKS: FlagSpec = {
+  type: 'boolean',
+  summary:
+    'Count X marks at pipe ends as pipe: two equal lines under 0.5 m crossing at their midpoints, left out by default',
+};
 const THREE_D: FlagSpec = {
   type: 'boolean',
   summary: 'Measure 3D length in XYZ. The default is plan length in XY.',
@@ -252,6 +257,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       space: SPACE_FLAG,
       units: UNITS_FLAG,
       '3d': THREE_D,
+      'keep-marks': KEEP_MARKS,
       all: ALL_FLAG,
       limit: LIMIT_FLAG,
       full: FULL_FLAG,
@@ -279,6 +285,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       space: SPACE_FLAG,
       units: UNITS_FLAG,
       '3d': THREE_D,
+      'keep-marks': KEEP_MARKS,
       all: ALL_FLAG,
       limit: LIMIT_FLAG,
       full: FULL_FLAG,
