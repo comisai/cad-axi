@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import type { Entity, P3 } from '../../src/model/drawing.ts';
+import { familiesOf } from '../../src/model/families.ts';
 import {
   apply,
   conicLength,
@@ -22,6 +23,7 @@ import {
   unicodeEscapes,
 } from '../../src/model/text.ts';
 import { unitsOf } from '../../src/model/units.ts';
+import { clipShape } from '../../src/picture/svg.ts';
 import { codeOf, sizeOf } from '../../src/takeoff/sizes.ts';
 import { VERSION } from '../../src/version.ts';
 
@@ -324,5 +326,125 @@ describe('sizes and units', () => {
       readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
     ) as { version: string };
     assert.equal(VERSION, pkg.version);
+  });
+});
+
+describe('cutting a picture to a region', () => {
+  const box = { x0: 0, y0: 0, x1: 10, y1: 10 };
+  const shape = (points: P3[], closed = false) => ({
+    points,
+    closed,
+    color: '#000000',
+  });
+
+  it('keeps a shape inside, drops one outside, and cuts one across', () => {
+    const inside = shape([
+      [1, 1, 0],
+      [9, 9, 0],
+    ]);
+    assert.deepEqual(clipShape(inside, box), [inside]);
+    assert.deepEqual(
+      clipShape(
+        shape([
+          [20, 0, 0],
+          [30, 5, 0],
+        ]),
+        box,
+      ),
+      [],
+    );
+    const [cut, ...rest] = clipShape(
+      shape([
+        [-10, 5, 2],
+        [20, 5, 8],
+      ]),
+      box,
+    );
+    assert.equal(rest.length, 0);
+    nearP(cut?.points[0] as P3, [0, 5, 4]);
+    nearP(cut?.points[1] as P3, [10, 5, 6]);
+  });
+
+  it('splits a run that leaves and comes back, and joins a cut outline', () => {
+    const zigzag = clipShape(
+      shape([
+        [5, 5, 0],
+        [15, 5, 0],
+        [15, 8, 0],
+        [5, 8, 0],
+      ]),
+      box,
+    );
+    assert.deepEqual(
+      zigzag.map((s) => s.points.map((p) => [p[0], p[1]])),
+      [
+        [
+          [5, 5],
+          [10, 5],
+        ],
+        [
+          [10, 8],
+          [5, 8],
+        ],
+      ],
+    );
+    const outline = clipShape(
+      shape(
+        [
+          [5, 5, 0],
+          [15, 5, 0],
+          [15, 8, 0],
+          [5, 8, 0],
+        ],
+        true,
+      ),
+      box,
+    );
+    assert.deepEqual(
+      outline.map((s) => [s.closed, s.points.map((p) => [p[0], p[1]])]),
+      [
+        [
+          false,
+          [
+            [10, 8],
+            [5, 8],
+            [5, 5],
+            [10, 5],
+          ],
+        ],
+      ],
+    );
+  });
+});
+
+describe('block families from Revit names', () => {
+  const views = (n: number, view: string) =>
+    Array.from({ length: n }, (_, i) => `Fill ${i} - T-${9000 + i}-${view}`);
+
+  it('reads a view with hyphens and a family with an id-like part', () => {
+    const named = familiesOf([
+      ...views(20, 'LEVEL-2-PLAN'),
+      'Pipe-50-Elbow - Long-1234567-LEVEL-2-PLAN',
+      'Pipe-50-Elbow - Long-V12-B-SECTION',
+      'TITLE-7-A',
+    ]);
+    assert.deepEqual(named.get('Pipe-50-Elbow - Long-1234567-LEVEL-2-PLAN'), {
+      family: 'Pipe-50-Elbow - Long',
+      view: 'LEVEL-2-PLAN',
+    });
+    // A rare suffix joins a family found through a common one.
+    assert.deepEqual(named.get('Pipe-50-Elbow - Long-V12-B-SECTION'), {
+      family: 'Pipe-50-Elbow - Long',
+      view: 'B-SECTION',
+    });
+    assert.deepEqual(named.get('TITLE-7-A'), {
+      family: 'TITLE-7-A',
+      view: null,
+    });
+  });
+
+  it('groups nothing when fewer than 20 names share a suffix', () => {
+    const named = familiesOf(views(19, 'PLAN'));
+    assert.ok([...named.values()].every((f) => f.view === null));
   });
 });
