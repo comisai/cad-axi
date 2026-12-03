@@ -1,14 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
+
+Not run for this release: the live test on real drawings for the release commit, and opening written files in AutoCAD or DWG TrueView with AUDIT ([releasing](docs/releasing.md)). Neither was available.
 
 ### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. The details are in the list below.
 
 - `area` has new flags: `--rooms`, `--walls`, `--tags`, `--match` and `--region`, with a new list `rooms`. Without `--rooms` its output is unchanged, and `--walls`, `--tags`, `--match` and `--region` are refused.
 - `measure` (every `--by`) and `runs` leave X marks at pipe ends out of lengths and runs, so lengths on a centre-line layer that holds them are shorter than in 0.2.3. A `marks` line counts them per group, `--full` adds `mark_pairs` and `--save` adds `marks`, and the help adds one line. `--keep-marks` gives the 0.2.3 lengths.
 - `editable` can now be `yes` for a DWG with visual styles, xrecords, images and draw order. `editable_reason` and `would_lose` name object types the CAD library cannot read first, in plain words, and `would_lose` adds `unknown_types`. Class records count those objects in `unknown`. The verify step can fail `verify_failed` with `objects` for a changed visual style, xrecord, image object or draw-order table.
 - `editable` can now be `yes` for a DWG holding objects of types the CAD library cannot read, such as sun settings, view styles and Advance Steel records. A copy of such a drawing to DXF or to another version is refused with new wording: `a DXF copy would not keep … objects the CAD library cannot read: …; write a DWG instead`, or `… which only a DWG copy of its own version keeps: …; write a DWG of its own version instead, with --as <version>`. `would_lose` then has `unknown_types` there too, and its `dxf_only` can name them. The `verify_failed` message counts them among the records changed or lost.
 - Engine records (`read`): class records add `live`, the objects of the class the drawing holds, and `raw`, those kept as read; object records add `raw`; `content` records add one per object kept as read, with `raw: true`, a digest of its bytes in `sig`, and `miss` when it refers to handles the drawing does not hold.
+- With ACadSharp 3.8.67 the reader can send fewer messages for the same file: `info`'s `read_warnings` and the warning count in `check` can be lower than in 0.2.3, and a drawing with none no longer gets the `check --full` hint. `version` names the new ACadSharp version.
 
 ### All changes
 
