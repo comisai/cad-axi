@@ -286,6 +286,11 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary: 'Picture width in pixels, default 1600',
       },
       'no-text': { type: 'boolean', summary: 'Leave the text out' },
+      'max-points': {
+        type: 'string',
+        value: '<n>',
+        summary: 'Refuse a picture with more points, default 2000000',
+      },
       all: ALL_FLAG,
       force: {
         type: 'boolean',

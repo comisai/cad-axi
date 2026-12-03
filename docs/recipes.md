@@ -74,6 +74,12 @@ Omit `--count` to extract the matching insert rows. Each matching entity appears
 cad-axi render plan.dwg --out plan.svg --layer SAN --layer RAIN
 ```
 
+A sheet exported from Revit often holds every view side by side in model space, with each linked model bound as one block at 0,0. Draw one view at a time with `--region`: the picture cuts every line at the box, block contents included. When the whole space is too large to draw, the `too_large` answer lists `suggested_regions`; draw one of them.
+
+```sh
+cad-axi render plan.dwg --out view.svg --region 0,0,40000,30000
+```
+
 ## Mark up a drawing without touching it: the overlay
 
 Write the markup as a new drawing in the source's units, layers and coordinates. The owner inserts it over their own drawing. The `layers` result reports how many layers the new file actually contains, including layer `0`.

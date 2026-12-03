@@ -258,7 +258,7 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 
 ### 8.5 Pictures
 
-`render` writes SVG of model space or a layout: lines, polylines, arcs, circles, ellipses, flattened splines and block inserts, with each layer's colour. Text is drawn as SVG text, escaped. Hatches are drawn as outlines. Nothing from the file goes into the SVG except escaped text and numbers: no links, scripts, images or fonts. The worker looks at it through the workbench's SVG renderer.
+`render` writes SVG of model space or a layout: lines, polylines, arcs, circles, ellipses, flattened splines and block inserts, with each layer's colour. Text is drawn as SVG text, escaped. Hatches are drawn as outlines. With `--region`, every line, curve and outline is cut at the box after block inserts are opened, so a block that spans the whole sheet draws only its part inside; a text is kept when its insertion point is inside. The shape count is taken after cutting. A picture over `--max-points` (default and most 2,000,000) is refused `too_large`, with `points`, `limit` and `suggested_regions`: the drawn extents split 2 by 2, as `--region` values. Nothing from the file goes into the SVG except escaped text and numbers: no links, scripts, images or fonts. The worker looks at it through the workbench's SVG renderer.
 
 ### 8.6 Comparing
 
