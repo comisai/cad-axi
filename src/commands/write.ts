@@ -348,15 +348,22 @@ function refuse(d: Drawing, format: 'dwg' | 'dxf'): void {
   const pf = preflight(d, format);
   if (pf.editable) return;
   const vertical = verticalClasses(d).length > 0;
+  const named = (list: typeof pf.losses) =>
+    list
+      .slice(0, 6)
+      .map((l) => `${l.name} x${l.count}`)
+      .join(', ');
+  // `losses` counts the same kinds `info` does; what only DXF drops is apart.
+  const first = pf.losses.length ? pf.losses : pf.dxfOnly;
   throw new AxiError(
     'would_lose',
     `The drawing cannot be re-saved without loss: ${pf.reason}.${vertical ? ' It holds objects from AutoCAD Architecture, MEP or similar.' : ''}`,
     {
-      losses: pf.losses.length,
-      first: pf.losses
-        .slice(0, 6)
-        .map((l) => `${l.name} x${l.count}`)
-        .join(', '),
+      losses: first.length,
+      first: named(first),
+      ...(pf.losses.length && pf.dxfOnly.length
+        ? { dxf_only: named(pf.dxfOnly) }
+        : {}),
     },
   );
 }

@@ -192,6 +192,8 @@ export interface Drawing {
   kinds: Map<string, number>;
   classes: ClassInfo[];
   objects: ObjectCount[];
+  /** What the reader said about the file: its first distinct messages. */
+  notes: Array<{ level: 'error' | 'warning'; text: string; count: number }>;
   end: {
     entities: number;
     unknown: number;
@@ -199,6 +201,8 @@ export interface Drawing {
     unknown_objects: number;
     errors: number;
     warnings: number;
+    /** Messages past the first ones kept in `notes`. */
+    notes_more?: number;
     ms: number;
   };
 }
@@ -224,6 +228,7 @@ export function emptyDrawing(): Drawing {
     kinds: new Map(),
     classes: [],
     objects: [],
+    notes: [],
     end: {
       entities: 0,
       unknown: 0,
@@ -282,6 +287,9 @@ export function reduce(d: Drawing, r: EngineRecord): void {
       return;
     case 'object':
       d.objects.push(rest as unknown as ObjectCount);
+      return;
+    case 'note':
+      d.notes.push(rest as unknown as Drawing['notes'][number]);
       return;
     case 'end':
       d.end = rest as unknown as Drawing['end'];

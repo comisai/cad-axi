@@ -72,7 +72,10 @@ export interface Loss {
 export interface Preflight {
   editable: boolean;
   reason: string;
+  /** What no copy can carry, in either format: the count `info` gives. */
   losses: Loss[];
+  /** What only a DXF copy would drop; empty for a DWG copy. */
+  dxfOnly: Loss[];
 }
 
 /**
@@ -87,10 +90,11 @@ export function preflight(
   format: 'dwg' | 'dxf' = 'dwg',
 ): Preflight {
   const losses: Loss[] = [];
+  const dxfOnly: Loss[] = [];
   if (format === 'dxf')
     for (const o of d.objects)
       if (o.name === 'MATERIAL' && o.count > (o.defaults ?? 0))
-        losses.push({
+        dxfOnly.push({
           name: 'MATERIAL (in DXF)',
           count: o.count - (o.defaults ?? 0),
           what: 'object',
@@ -113,19 +117,37 @@ export function preflight(
     return true;
   });
   unique.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  if (!unique.length)
+  if (!unique.length && !dxfOnly.length)
     return {
       editable: true,
       reason: 'every entity kind and object type in it is on the verified list',
       losses: [],
+      dxfOnly,
     };
-  const named = unique
-    .slice(0, 4)
-    .map((l) => `${l.name} (${l.count})`)
-    .join(', ');
+  const named = (list: Loss[]) =>
+    `${list
+      .slice(0, 4)
+      .map((l) => `${l.name} (${l.count})`)
+      .join(', ')}${list.length > 4 ? ', …' : ''}`;
+  const why = [
+    ...(unique.length
+      ? [
+          `it holds ${unique.length} kind${unique.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(unique)}`,
+        ]
+      : []),
+    ...(dxfOnly.length
+      ? [
+          `a DXF copy would ${unique.length ? 'also ' : ''}drop its own materials: ${named(dxfOnly)}`,
+        ]
+      : []),
+  ].join('; ');
+  const advice = unique.length
+    ? 'draw changes as an overlay with `create --like`'
+    : 'write a DWG instead';
   return {
     editable: false,
-    reason: `it holds ${unique.length} kind${unique.length === 1 ? '' : 's'} the writer is not verified to keep: ${named}${unique.length > 4 ? ', …' : ''}; draw changes as an overlay with \`create --like\``,
+    reason: `${why}; ${advice}`,
     losses: unique,
+    dxfOnly,
   };
 }

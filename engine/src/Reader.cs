@@ -19,7 +19,43 @@ internal static class Reader
 {
     public const long MaxEntities = 2_000_000;
 
-    public static CadDocument Open(Options o, out string kind, out bool codepageAssumed, out int errors, out int warnings)
+    // What the reader said about the file, kept apart from the counts: the
+    // first distinct messages, cut short. Notes may hold names from the file;
+    // the front end puts them through its text-safety layer.
+    public const int MaxNotes = 40;
+    public const int MaxNoteLength = 200;
+
+    public sealed class Notes
+    {
+        public readonly List<(string Level, string Text, int Count)> List = [];
+        public int More;
+
+        private static readonly char[] Separators = ['/', '\\'];
+
+        // A path in a message keeps only its last name: no folder leaves the
+        // engine. Everything between the first and last separator goes, so a
+        // folder with spaces in its name goes too.
+        private static string WithoutFolders(string text)
+        {
+            var first = text.IndexOfAny(Separators);
+            if (first < 0) return text;
+            var start = text.LastIndexOf(' ', first) + 1;
+            return text[..start] + text[(text.LastIndexOfAny(Separators) + 1)..];
+        }
+
+        public void Add(string level, string text)
+        {
+            text = WithoutFolders(text);
+            var cut = text.Length > MaxNoteLength ? text[..MaxNoteLength] : text;
+            var i = List.FindIndex(n => n.Level == level && n.Text == cut);
+            if (i >= 0) List[i] = (level, cut, List[i].Count + 1);
+            else if (List.Count < MaxNotes) List.Add((level, cut, 1));
+            else More++;
+        }
+    }
+
+    public static CadDocument Open(
+        Options o, out string kind, out bool codepageAssumed, out int errors, out int warnings, Notes? notes = null)
     {
         if (o.File is null) throw new EngineError("usage");
         var info = new FileInfo(o.File);
@@ -35,8 +71,8 @@ internal static class Reader
         var w = 0;
         void Note(object? sender, NotificationEventArgs n)
         {
-            if (n.NotificationType == NotificationType.Error) e++;
-            else if (n.NotificationType == NotificationType.Warning) w++;
+            if (n.NotificationType == NotificationType.Error) { e++; notes?.Add("error", n.Message ?? ""); }
+            else if (n.NotificationType == NotificationType.Warning) { w++; notes?.Add("warning", n.Message ?? ""); }
         }
 
         CadDocument doc;
@@ -61,14 +97,22 @@ internal static class Reader
     public static int Run(Records rec, Options o)
     {
         var clock = Stopwatch.StartNew();
-        var doc = Open(o, out var kind, out var codepageAssumed, out var errors, out var warnings);
+        var notes = new Notes();
+        var doc = Open(o, out var kind, out var codepageAssumed, out var errors, out var warnings, notes);
         Census census;
         // A model that cannot be walked is a damaged file, not an engine fault.
         try { census = Emit(rec, doc, kind, codepageAssumed, o.File!, o.Entities, o.UnitEvidence); }
         catch (EngineError) { throw; }
         catch (OutOfMemoryException) { throw new EngineError("too_large"); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
-        Finish(rec, census, errors, warnings, clock);
+        foreach (var (level, text, count) in notes.List)
+            rec.Write("note", w =>
+            {
+                w.WriteString("level", level);
+                w.WriteString("text", text);
+                w.WriteNumber("count", count);
+            });
+        Finish(rec, census, errors, warnings, clock, notes.More);
         return 0;
     }
 
@@ -340,7 +384,7 @@ internal static class Reader
         return (file, parts.Count == 0 ? "." : string.Join('/', parts));
     }
 
-    public static void Finish(Records rec, Census census, int errors, int warnings, Stopwatch clock)
+    public static void Finish(Records rec, Census census, int errors, int warnings, Stopwatch clock, int notesMore = 0)
     {
         var ms = clock.ElapsedMilliseconds;
         var peak = Process.GetCurrentProcess().PeakWorkingSet64;
@@ -352,6 +396,7 @@ internal static class Reader
             w.WriteNumber("unknown_objects", census.UnknownObjects);
             w.WriteNumber("errors", errors);
             w.WriteNumber("warnings", warnings);
+            if (notesMore > 0) w.WriteNumber("notes_more", notesMore);
             w.WriteNumber("ms", ms);
             w.WriteNumber("peak_rss", peak);
         });

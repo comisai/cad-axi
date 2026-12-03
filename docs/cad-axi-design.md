@@ -196,7 +196,7 @@ Streaming keeps the front end's memory bounded. It reduces records as they arriv
 | `blocks <file>` | Block definitions with insert counts and attribute tags |
 | `texts <file>` | TEXT, MTEXT and attribute values with handle, layer and position. `--layer`, `--match`, `--region` |
 | `query <file>` | Entities by `--type`, `--layer`, `--block`, `--region` or `--handle`, with X/Y/Z scales for inserts. The source of every handle an edit names. `--count` totals INSERT entities per named block and region |
-| `measure <file>` | Length by layer, linetype or colour, or by caller-named groups (`--group name=LAYER+LAYER`), with the part inside block inserts shown apart |
+| `measure <file>` | Length by layer, linetype or colour, or by caller-named groups (`--group name=LAYER+LAYER`), with the part inside block inserts shown apart. `--by color` or `linetype` with `--layer` or `--group` splits each of them: `<name> · <value>` |
 | `runs <file> --layer …` | Connected runs, joined end to end, with the size labels beside them |
 | `render <file> --out x.svg` | A picture of model space or one layout, optionally one region and some layers |
 | `diff <a> <b>` | Entities added, removed and changed between two drawings, by layer |
@@ -211,7 +211,7 @@ Shared flags:
 - **Area:** `--region x0,y0,x1,y1`, in drawing units; `--space model` or `--space <layout>`.
 - **Units:** `--units mm|cm|m|in|ft` when the file states none.
 - **Length mode:** `--3d` on `layers`, `query`, `measure` and `runs` selects XYZ length. Plan XY is the default.
-- **Output:** `--limit n`, `--full`, `--save file.json` for the complete result as JSON.
+- **Output:** `--limit n`, `--full`, `--save file.json` for the complete result as JSON. When a `--full` list is too large to print, the `output_too_large` record names the saved file and its row count.
 - **Writes:** `--out` (required, never replaced), `--as 2018|2013|2010|2004|2000` (default 2018), `.dwg` or `.dxf` by the output's name.
 
 A layer is named exactly, or without regard to case when that is unambiguous. `--version` prints the package version alone, for the Comis doctor.
@@ -221,7 +221,8 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 ### 8.1 Reading a file
 
 - The tool reads one named file. It never opens a referenced file, image, OLE object, data link or network path.
-- It refuses with a closed code: not a DWG or DXF (`not_cad`), password-protected (`encrypted`), damaged beyond reading (`damaged`), R13 or older DWG (`unsupported`), over the size cap (`too_large`).
+- It refuses with a closed code: not a DWG or DXF (`not_cad`), password-protected (`encrypted`), damaged beyond reading (`damaged`), R13 or older DWG (`unsupported`), over the size cap (`too_large`). A file named `.dwg` or `.dxf` that does not start like one is `damaged`, with advice to ask for the file again.
+- `info` and `check` count what the reader said about the file; with `--full` they list it as `read_notes`: the first 40 distinct messages, each cut at 200 characters, with how often it came.
 - A read that returns no entities from a file that is not empty is an error, not an empty drawing. LibreDWG's history shows why: a failed read there can exit 0 with no objects ([LibreDWG #1522](https://github.com/LibreDWG/libredwg/issues/1522)).
 - Frozen and off layers are read and reported. `measure` and `runs` leave them out unless `--all` is given, and say how much they left out.
 - Model space is the default. Paper space layouts are listed by `info` and chosen with `--space`.
@@ -308,14 +309,14 @@ Every edit passes five checks.
 | `not_found` | The named file does not exist |
 | `not_cad` | Not a DWG or DXF file |
 | `encrypted` | Password-protected |
-| `damaged` | Cannot be read |
+| `damaged` | Cannot be read, or named `.dwg` or `.dxf` and not starting like one |
 | `unsupported` | A version or feature the engine does not handle, such as R13 DWG or an AC1021 write |
 | `unsupported_platform` | The engine cannot start on this platform, including when glibc is too old |
 | `too_large` | Over the size or entity cap |
 | `units_unknown` | The file states no units and `--units` was not given |
 | `unknown_layer`, `unknown_block`, `unknown_handle` | A name or handle the file does not hold |
 | `invalid_spec` | A specification or operations file fails validation; the row says which field |
-| `would_lose` | The source holds classes the writer cannot carry |
+| `would_lose` | The source holds classes the writer cannot carry. `losses` is the count `info` gives; what only a DXF copy would drop is named in `dxf_only` |
 | `exists` | The output file is already there |
 | `verify_failed` | The written file did not match what was asked |
 | `timed_out` | `COMIS_DEADLINE` came, or the engine's time limit |

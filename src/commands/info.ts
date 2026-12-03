@@ -18,6 +18,7 @@ import {
   deadlineOf,
   load,
   MAX_BYTES,
+  readNotes,
   readPath,
   sniff,
   str,
@@ -162,6 +163,11 @@ export async function info(input: CommandInput): Promise<string> {
   const off = d.layers.filter((l) => !l.on && !l.frozen).length;
   const vertical = verticalClasses(d);
   const pf = preflight(d);
+  // What a DXF copy would drop on top of that: `convert` names it too.
+  const dxfOnly = preflight(d, 'dxf').dxfOnly;
+  const dxfNote = dxfOnly.length
+    ? `. A DXF copy would also drop its own materials: ${dxfOnly.map((l) => `${l.name} (${l.count})`).join(', ')}`
+    : '';
   const pre2007 = d.header.version < 'AC1021';
   const doc: Row = {
     file: name,
@@ -234,12 +240,15 @@ export async function info(input: CommandInput): Promise<string> {
           )}); no open engine reads them: ask for a copy saved with "Export to AutoCAD"`
       : null,
     editable: pf.editable ? 'yes' : 'no',
-    editable_reason: pf.reason,
+    editable_reason: `${pf.reason}${dxfNote}`,
     read_warnings: d.end.errors + d.end.warnings || null,
+    ...(input.values.full === true ? readNotes(d) : {}),
   };
   const help = [
     'Run `cad-axi layers <file>` for layers with entity counts and lengths',
-    'Run `cad-axi texts <file>` for the text on the drawing',
+    doc.read_warnings && input.values.full !== true
+      ? 'Run `cad-axi info <file> --full` to read the warnings'
+      : 'Run `cad-axi texts <file>` for the text on the drawing',
   ];
   if (units.metres === null)
     help.push('Run `cad-axi measure <file> --units mm` once you know the unit');

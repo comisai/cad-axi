@@ -25,6 +25,12 @@ cad-axi measure plan.dwg --layer SAN --layer RAIN
 
 `length_mode` reports plan (XY) by default. Use `--3d` when the task calls for sloped lengths or vertical rises. `z_span` gives the elevation spread in drawing units, and `z_dominant_entities` counts entities whose own Z span is more than ten times their XY length.
 
+To split each layer or group by colour or linetype, add `--by color` or `--by linetype`. Each row is then named `<layer or group> · <colour number or linetype>`:
+
+```sh
+cad-axi measure plan.dwg --by color --layer SAN --layer RAIN
+```
+
 ## Leave the legend out
 
 The legend often holds sample lines on pipe layers. Measure only the plan's area:

@@ -543,7 +543,8 @@ describe('the verify step', () => {
     d.objects = [{ name: 'MATERIAL', count: 4, unknown: false, defaults: 3 }];
     const pf = preflight(d, 'dxf');
     assert.equal(pf.editable, false);
-    assert.deepEqual(pf.losses, [
+    assert.deepEqual(pf.losses, []);
+    assert.deepEqual(pf.dxfOnly, [
       { name: 'MATERIAL (in DXF)', count: 1, what: 'object' },
     ]);
     assert.match(pf.reason, /MATERIAL \(in DXF\) \(1\)/);
