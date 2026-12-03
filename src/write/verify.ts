@@ -6,6 +6,7 @@
 import { changes } from '../commands/compare.ts';
 import { AxiError } from '../errors.ts';
 import type {
+  ClassInfo,
   Drawing,
   Entity,
   ObjectContent,
@@ -377,9 +378,11 @@ const contentKey = (c: ObjectContent) =>
 
 /**
  * Objects whose content the engine reads (visual styles, xrecords, images'
- * definitions and reactors, raster variables, draw-order tables) that did not
+ * definitions and reactors, raster variables, draw-order tables, and objects
+ * of types the CAD library does not read, kept as their bytes) that did not
  * read back the same. One that hangs on a deleted entity may go with it, and
  * a draw-order table loses the pairs of deleted entities and nothing else.
+ * An object kept as bytes must also still find every handle it refers to.
  */
 export function contentLost(
   source: Drawing,
@@ -398,9 +401,21 @@ export function contentLost(
     else if (c.pairs) {
       const want = c.pairs.filter(([e]) => !deleted.has(e));
       if (JSON.stringify(want) !== JSON.stringify(b.pairs ?? [])) lost++;
-    } else if (b.sig !== c.sig) lost++;
+    } else if (b.sig !== c.sig || (b.miss ?? 0) !== (c.miss ?? 0)) lost++;
   }
   return lost;
+}
+
+/** Objects kept as bytes that go with a deleted entity, by type. */
+function rawGone(
+  source: Drawing,
+  deleted: ReadonlySet<string>,
+): Map<string, number> {
+  const gone = new Map<string, number>();
+  for (const c of source.contents)
+    if (c.raw && (deleted.has(c.top) || deleted.has(c.owner)))
+      gone.set(c.name, (gone.get(c.name) ?? 0) + 1);
+  return gone;
 }
 
 export function verifyEdit(
@@ -480,13 +495,26 @@ export function verifyEdit(
       const kind = before.get(o.h)?.kind ?? '';
       deletedOf.set(kind, (deletedOf.get(kind) ?? 0) + 1);
     }
+  // A deleted viewport takes the sun it holds.
+  const rawDeleted = rawGone(
+    source,
+    new Set(ops.flatMap((o) => (o.op === 'delete' && o.h ? [o.h] : []))),
+  );
+  // A class is judged by the objects the drawing holds: the count a file
+  // states can include objects since erased, which no copy writes again. A
+  // DXF copy states the count of what it was asked to write; the defaults its
+  // writer leaves out are judged by the object census below.
+  const held = (c: ClassInfo) => c.live ?? c.instances;
+  const written = (c: ClassInfo) =>
+    out.header.format === 'dxf' ? c.instances : held(c);
   for (const c of source.classes) {
     const got = out.classes.find((x) => x.name === c.name);
     const want =
-      c.instances -
+      held(c) -
       (deletedOf.get(c.name) ?? 0) -
+      (rawDeleted.get(c.name) ?? 0) -
       (c.name === 'IMAGEDEF_REACTOR' ? (deletedOf.get('IMAGE') ?? 0) : 0);
-    if (want > 0 && (!got || (counted && got.instances < want)))
+    if (want > 0 && (!got || (counted && written(got) < want)))
       problems.census++;
   }
   // The DXF writer leaves out the default materials and the standard
@@ -548,7 +576,7 @@ export function verifyEdit(
     problems.objects
   )
     throw failed(
-      `The written drawing did not match: ${problems.lost} entities lost, ${problems.changed} changed that no operation named, ${problems.wrong} operations not carried out as asked, ${problems.census} tables, blocks, classes or object types lost, ${problems.objects} records changed or lost (visual styles, xrecords, image definitions, draw order).`,
+      `The written drawing did not match: ${problems.lost} entities lost, ${problems.changed} changed that no operation named, ${problems.wrong} operations not carried out as asked, ${problems.census} tables, blocks, classes or object types lost, ${problems.objects} records changed or lost (visual styles, xrecords, image definitions, draw order, objects the CAD library cannot read).`,
       problems,
     );
   return {

@@ -20,13 +20,24 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <StripSymbols>true</StripSymbols>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The library's source and build live in acadsharp/. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);acadsharp/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ACadSharp" Version="[3.8.67]" />
+    <!-- ACadSharp 3.8.67 built from source with a patch that keeps objects
+         of types it does not read (acadsharp/README.md). -->
+    <ProjectReference Include="acadsharp/ACadSharp.csproj" />
     <!-- ACadSharp creates table entries by reflection. Without this root a
          trimmed build fails at the first new CadDocument. -->
     <TrimmerRootAssembly Include="ACadSharp" />
   </ItemGroup>
+
+  <!-- The library's own trim warnings as one line, as for a package. -->
+  <Target Name="SingleWarnAcadSharp" BeforeTargets="PrepareForILLink;IlcCompile" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ManagedAssemblyToLink Update="@(ManagedAssemblyToLink)" Condition="'%(Filename)' == 'ACadSharp'" TrimmerSingleWarn="true" />
+    </ItemGroup>
+  </Target>
 
 </Project>

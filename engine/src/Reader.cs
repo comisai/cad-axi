@@ -304,6 +304,19 @@ internal static class Reader
         foreach (var (name, count) in kinds)
             rec.Write("kind", w => { w.WriteString("name", name); w.WriteNumber("count", count); });
 
+        // Objects the library does not read but kept as they were read from a
+        // DWG file, by class: a DWG copy of the same version carries them.
+        var rawByClass = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var u in doc.GetCadObjects<UnknownNonGraphicalObject>())
+            if (u.RawData is not null)
+                rawByClass[u.ObjectName] = rawByClass.GetValueOrDefault(u.ObjectName) + 1;
+        // The objects of each class the document holds. The count a file
+        // states can include objects since erased; the library counts the
+        // objects it writes the same way as this.
+        var liveByClass = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var o in doc.GetCadObjects<CadObject>())
+            if (o.ObjectName is { } n)
+                liveByClass[n] = liveByClass.GetValueOrDefault(n) + 1;
         foreach (var c in doc.Classes)
         {
             rec.Write("class", w =>
@@ -312,18 +325,20 @@ internal static class Reader
                 w.WriteString("cpp", c.CppClassName ?? "");
                 w.WriteString("app", c.ApplicationName ?? "");
                 w.WriteNumber("instances", c.InstanceCount);
+                w.WriteNumber("live", liveByClass.GetValueOrDefault(c.DxfName ?? ""));
                 w.WriteBoolean("entity", c.IsAnEntity);
                 // Unknown entities of this class, or objects of it the library does not know.
                 w.WriteNumber("unknown", unknownByClass.GetValueOrDefault(c.DxfName ?? "")
                     + unlisted.GetValueOrDefault(c.DxfName ?? ""));
+                if (rawByClass.GetValueOrDefault(c.DxfName ?? "") is > 0 and var raw) w.WriteNumber("raw", raw);
             });
         }
 
-        var objects = new SortedDictionary<string, (long Count, bool Unknown, long Defaults)>(StringComparer.Ordinal);
+        var objects = new SortedDictionary<string, (long Count, bool Unknown, long Defaults, long Raw)>(StringComparer.Ordinal);
         var seen = new HashSet<ulong>();
         if (kind != "dxf" || !HasSynthesizedDxfRoot(doc, file))
             Walk(doc.RootDictionary, objects, seen, 0);
-        foreach (var (name, (count, unknown, defaults)) in objects)
+        foreach (var (name, (count, unknown, defaults, raw)) in objects)
         {
             if (unknown) census.UnknownObjects += count;
             rec.Write("object", w =>
@@ -332,6 +347,8 @@ internal static class Reader
                 w.WriteNumber("count", count);
                 w.WriteBoolean("unknown", unknown);
                 if (defaults > 0) w.WriteNumber("defaults", defaults);
+                // Unknown ones kept as read, which a DWG copy of the same version carries.
+                if (raw > 0) w.WriteNumber("raw", raw);
             });
         }
         return census;
@@ -427,7 +444,7 @@ internal static class Reader
 
     // Non-graphical objects by type, found from the root dictionary down.
     // Bounded in depth and by handle, so a cycle in a damaged file ends.
-    private static void Walk(CadDictionary? dict, SortedDictionary<string, (long, bool, long)> into, HashSet<ulong> seen, int depth)
+    private static void Walk(CadDictionary? dict, SortedDictionary<string, (long, bool, long, long)> into, HashSet<ulong> seen, int depth)
     {
         if (dict is null || depth > 32 || !seen.Add(dict.Handle)) return;
         foreach (var o in dict)
@@ -435,8 +452,9 @@ internal static class Reader
             if (o is null) continue;
             var unknown = o.GetType().Name.StartsWith("Unknown", StringComparison.Ordinal);
             var name = o.ObjectName ?? o.GetType().Name;
-            var (count, _, defaults) = into.GetValueOrDefault(name);
-            into[name] = (count + 1, unknown, defaults + (IsDefault(o, depth) ? 1 : 0));
+            var (count, _, defaults, raw) = into.GetValueOrDefault(name);
+            into[name] = (count + 1, unknown, defaults + (IsDefault(o, depth) ? 1 : 0),
+                raw + (o is UnknownNonGraphicalObject { RawData: not null } ? 1 : 0));
             if (o is CadDictionary child) Walk(child, into, seen, depth + 1);
             else if (o.XDictionary is { } x) Walk(x, into, seen, depth + 1);
         }

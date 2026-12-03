@@ -19,7 +19,8 @@ namespace CadAxi.Engine;
 // entity and object, with its handle, its owner's handle and a digest of
 // everything it holds, so the verify step sees a write that changes or drops
 // one. A draw-order table lists its pairs instead, because deleting an entity
-// takes its pair away.
+// takes its pair away. Objects of a type the library does not read, kept with
+// the bytes they were read with, are listed too, with a digest of the bytes.
 internal static class Objects
 {
     // DXF names of the object types whose content is read.
@@ -93,6 +94,40 @@ internal static class Objects
                 else w.WriteString("sig", Digest(o, typeof(NonGraphicalObject)));
             });
         }
+
+        // Objects of a type the library does not read, kept as they were read
+        // from a DWG file, wherever they hang: in a dictionary or, like a sun,
+        // on a viewport. The digest is of their bytes, so a copy that changes
+        // or drops one is seen; `miss` counts the handles they refer to that
+        // the document does not hold, so a copy that loses what they point at
+        // is seen too.
+        foreach (var u in doc.GetCadObjects<UnknownNonGraphicalObject>().OrderBy(u => u.Handle))
+        {
+            if (u.RawData is not { } raw) continue;
+            if (++written > Reader.MaxEntities) throw new EngineError("too_large");
+            var miss = raw.Handles.Count(h => h != 0 && !doc.TryGetCadObject(h, out CadObject? _));
+            rec.Write("content", w =>
+            {
+                w.WriteString("h", u.Handle.ToString("X"));
+                w.WriteString("name", u.ObjectName);
+                w.WriteString("owner", raw.OwnerHandle.ToString("X"));
+                w.WriteString("top", Top(doc, u, raw.OwnerHandle));
+                w.WriteBoolean("raw", true);
+                w.WriteString("sig", Convert.ToHexStringLower(SHA256.HashData(raw.GetData()))[..16]);
+                if (miss > 0) w.WriteNumber("miss", miss);
+            });
+        }
+    }
+
+    // The entity or table entry an object kept as read hangs on, found from
+    // the owner its data names; empty when that is the root dictionary.
+    private static string Top(CadDocument doc, NonGraphicalObject o, ulong owner)
+    {
+        IHandledCadObject? at = o.Owner ?? (doc.TryGetCadObject(owner, out CadObject? found) ? found : null);
+        for (var i = 0; i < 64 && at is NonGraphicalObject n; i++)
+            at = n.Owner ?? (n is UnknownNonGraphicalObject { RawData: { } r }
+                && doc.TryGetCadObject(r.OwnerHandle, out CadObject? up) ? up : null);
+        return at is null or NonGraphicalObject ? "" : at.Handle.ToString("X");
     }
 
     private static string Top(NonGraphicalObject o)

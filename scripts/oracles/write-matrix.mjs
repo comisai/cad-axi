@@ -7,13 +7,21 @@
 //
 // A made-up sheet exported from a building model, with visual styles,
 // xrecords, an image and a draw order, is edited too: LibreDWG must read every
-// entity and every such object.
+// entity and every such object. So are made-up sheets holding objects
+// ACadSharp does not read, at each version: LibreDWG must find the same
+// entities and objects in the copy as in the sheet.
 //
 //   node scripts/oracles/write-matrix.mjs --cli <dist/bin/cad-axi.js>
 //     --engine <engine binary> --libredwg <bin dir>
 //     --python <python with ezdxf> --work <dir> --report <file.json>
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { decode } from '@toon-format/toon';
@@ -354,6 +362,56 @@ for (const [name, fixture, kinds] of [
       write: write.stdout.slice(0, 300),
       diff: same(mine.kinds, read.kinds),
       objects,
+    },
+  );
+}
+
+// Made-up sheets holding objects ACadSharp does not read (suns, view
+// styles, Advance Steel records; test/fixtures/unknown-objects). The engine
+// keeps them as read: an edit at the sheet's own version must leave LibreDWG
+// finding every entity kind and every object type, each as many times.
+for (const as of ['2018', '2013', '2010', '2004', '2000']) {
+  const src = `unknown-${as}.dwg`;
+  copyFileSync(
+    join(here, '../../test/fixtures/unknown-objects', src),
+    join(work, src),
+  );
+  const note = cli('query', src, '--layer', 'NOTE');
+  const h = note.status === 0 && decode(note.stdout).entities?.[0]?.h;
+  writeFileSync(
+    join(work, `unknown-ops-${as}.json`),
+    JSON.stringify({ ops: [{ op: 'move', h: String(h), by: [0, -200] }] }),
+  );
+  const out = `unknown-${as}-edited.dwg`;
+  const write = cli(
+    'edit',
+    src,
+    '--ops',
+    `unknown-ops-${as}.json`,
+    '--out',
+    out,
+    '--as',
+    as,
+  );
+  const before = libredwgKinds(src);
+  const after = libredwgKinds(out);
+  const objects = same(before.objects ?? {}, after.objects ?? {});
+  const kept = ['SUN', 'SECTIONVIEWSTYLE', 'DETAILVIEWSTYLE', 'UNKNOWN_OBJ']
+    .filter((k) => before.objects?.[k])
+    .map((k) => `${k} ${after.objects?.[k] ?? 0}`);
+  gate(
+    `edit a ${as} sheet holding objects the CAD library does not read: LibreDWG reads every entity and object, kept as read (${kept.join(', ')})`,
+    write.status === 0 &&
+      before.status === 0 &&
+      after.status === 0 &&
+      Object.keys(same(before.kinds, after.kinds)).length === 0 &&
+      Object.keys(objects).length === 0 &&
+      (before.objects?.UNKNOWN_OBJ ?? 0) > 0,
+    {
+      write: write.stdout.slice(0, 300),
+      kinds: same(before.kinds, after.kinds),
+      objects,
+      err: after.err,
     },
   );
 }

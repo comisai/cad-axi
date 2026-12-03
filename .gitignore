@@ -7,3 +7,8 @@ engine/out/
 test/live/reports/
 test/live/private/
 .DS_Store
+engine/acadsharp/src/
+engine/acadsharp/bin/
+engine/acadsharp/obj/
+test/fixtures/unknown-objects/generator/bin/
+test/fixtures/unknown-objects/generator/obj/

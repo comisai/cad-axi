@@ -1092,6 +1092,179 @@ describe('visual styles, xrecords, images and draw order', () => {
   });
 });
 
+describe('objects the CAD library does not read, kept as read', () => {
+  // A sheet exported from a building model: a sun on the active viewport
+  // table entry and one on a paper-space viewport, a section view style and
+  // two Advance Steel records, each kept with the bytes it was read with.
+  const sheet = (version = 'AC1032', raw = true) => {
+    const d = drawing([
+      e({ h: 'A', a: [0, 0, 0], b: [1, 0, 0] }),
+      e({ h: 'P', kind: 'VIEWPORT', owner: '*Paper_Space', at: [0, 0, 0] }),
+    ]);
+    d.header = { ...d.header, version, format: 'dwg' };
+    d.kinds = new Map([
+      ['LINE', 1],
+      ['VIEWPORT', 1],
+    ]);
+    d.classes = [
+      ['SUN', 2],
+      ['ACDBSECTIONVIEWSTYLE', 1],
+      ['ASTCOUNTER', 2],
+    ].map(([name, n]) => ({
+      name: name as string,
+      cpp: '',
+      app: '',
+      instances: n as number,
+      entity: false,
+      unknown: n as number,
+      ...(raw ? { raw: n as number } : {}),
+    }));
+    d.objects = [
+      ['ACDBSECTIONVIEWSTYLE', 1],
+      ['ASTCOUNTER', 2],
+    ].map(([name, n]) => ({
+      name: name as string,
+      count: n as number,
+      unknown: true,
+      ...(raw ? { raw: n as number } : {}),
+    }));
+    const c = (
+      h: string,
+      name: string,
+      owner: string,
+      top = '',
+    ): ObjectContent => ({
+      h,
+      name,
+      owner,
+      top,
+      raw: true,
+      sig: `bytes of ${h}`,
+    });
+    d.contents = raw
+      ? [
+          c('S1', 'SUN', 'VP', 'VP'),
+          c('S2', 'SUN', 'P', 'P'),
+          c('V', 'ACDBSECTIONVIEWSTYLE', 'VD'),
+          c('C1', 'ASTCOUNTER', 'AD'),
+          c('C2', 'ASTCOUNTER', 'AD'),
+        ]
+      : [];
+    return d;
+  };
+
+  it('a DWG copy of the same version carries them, so the drawing is editable', () => {
+    assert.equal(preflight(sheet()).editable, true);
+    assert.equal(preflight(sheet(), 'dwg', 'AC1032').editable, true);
+    assert.equal(preflight(sheet('AC1027'), 'dwg', 'AC1027').editable, true);
+  });
+
+  it('a DXF copy or another version would drop them, and says so in plain words', () => {
+    const dxf = preflight(sheet(), 'dxf', 'AC1032');
+    assert.equal(dxf.editable, false);
+    assert.deepEqual(dxf.losses, []);
+    assert.deepEqual(
+      dxf.dxfOnly.map((l) => l.name),
+      ['ASTCOUNTER', 'SUN', 'ACDBSECTIONVIEWSTYLE'],
+    );
+    assert.match(
+      dxf.reason,
+      /^a DXF copy would not keep objects the CAD library cannot read: Advance Steel records \(ASTCOUNTER\), sun settings \(SUN\), section view styles \(ACDBSECTIONVIEWSTYLE\); write a DWG instead$/,
+    );
+    const older = preflight(sheet(), 'dwg', 'AC1027');
+    assert.equal(older.editable, false);
+    assert.ok(older.losses.every((l) => l.unknown && l.sameVersion));
+    assert.match(
+      older.reason,
+      /^it holds objects the CAD library cannot read, which only a DWG copy of its own version keeps: .*sun settings \(SUN\).*; write a DWG of its own version instead, with `--as 2018`$/,
+    );
+  });
+
+  it('objects not kept as read still refuse every copy', () => {
+    const pf = preflight(sheet('AC1032', false));
+    assert.equal(pf.editable, false);
+    assert.match(pf.reason, /which no copy can keep: /);
+    // One of two suns without its bytes: the class is not carried whole.
+    const part = sheet();
+    part.classes = part.classes.map((c) =>
+      c.name === 'SUN' ? { ...c, raw: 1 } : c,
+    );
+    assert.match(
+      preflight(part).reason,
+      /which no copy can keep: sun settings/,
+    );
+  });
+
+  it('a written copy must carry each one byte for byte, with what it points at', () => {
+    assert.equal(contentLost(sheet(), sheet(), new Set()), 0);
+    assert.equal(verifyEdit(sheet(), sheet(), [], []).kept, 2);
+    const changed = sheet();
+    changed.contents = changed.contents.map((c) =>
+      c.h === 'C2' ? { ...c, sig: 'other bytes' } : c,
+    );
+    assert.equal(contentLost(sheet(), changed, new Set()), 1);
+    const lost = sheet();
+    lost.contents = lost.contents.filter((c) => c.h !== 'S1');
+    assert.equal(contentLost(sheet(), lost, new Set()), 1);
+    assert.match(
+      code(() => verifyEdit(sheet(), lost, [], [])),
+      /^verify_failed:/,
+    );
+    // A handle it refers to that the copy no longer holds.
+    const dangling = sheet();
+    dangling.contents = dangling.contents.map((c) =>
+      c.h === 'V' ? { ...c, miss: 1 } : c,
+    );
+    assert.equal(contentLost(sheet(), dangling, new Set()), 1);
+  });
+
+  it('judges a class by the objects the file holds, not the count it states', () => {
+    // AutoCAD's class table can count objects since erased: 4 stated, 2
+    // held. A copy holding the 2 has lost nothing; one holding 1 has.
+    const stale = (live: number, instances = 4) => {
+      const d = sheet();
+      d.classes = [
+        ...d.classes,
+        {
+          name: 'DICTIONARYVAR',
+          cpp: '',
+          app: '',
+          instances,
+          live,
+          entity: false,
+          unknown: 0,
+        },
+      ];
+      return d;
+    };
+    assert.equal(verifyEdit(stale(2), stale(2, 2), [], []).kept, 2);
+    assert.match(
+      code(() => verifyEdit(stale(2), stale(1, 1), [], [])),
+      /^verify_failed:/,
+    );
+    // The same for a type kept as read: two suns held, three stated.
+    const suns = sheet();
+    suns.classes = suns.classes.map((c) =>
+      c.name === 'SUN' ? { ...c, instances: 3, live: 2 } : c,
+    );
+    assert.equal(preflight(suns).editable, true);
+  });
+
+  it('a deleted viewport takes its sun, and its class instance', () => {
+    const out = sheet();
+    out.entities = out.entities.filter((x) => x.h !== 'P');
+    out.byOwner.set('*Paper_Space', []);
+    out.contents = out.contents.filter((c) => c.h !== 'S2');
+    out.classes = out.classes.map((c) =>
+      c.name === 'SUN' ? { ...c, instances: 1, unknown: 1, raw: 1 } : c,
+    );
+    assert.equal(
+      verifyEdit(sheet(), out, [{ op: 'delete', h: 'P' }], []).deleted,
+      1,
+    );
+  });
+});
+
 describe('the engine bridge', () => {
   const fake = (script: string): string => {
     const path = join(tempDir(), 'engine');

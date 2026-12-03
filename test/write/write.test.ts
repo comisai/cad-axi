@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   readdirSync,
   readFileSync,
@@ -15,6 +16,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { enginePath } from '../../src/bridge/engine.ts';
 import { blockQueryDxf, overlaySpec } from '../fixtures/block-query.ts';
 import { dimensionsDxf } from '../fixtures/dimensions.ts';
@@ -1205,5 +1207,169 @@ describe('a sheet exported from a building model', () => {
     );
     assert.match(String(fromDxf.message), /IMAGE \(in DXF\)/);
     assert.equal(existsSync(join(dir, 'revit-copy.dxf')), false);
+  });
+});
+
+describe('objects the CAD library does not read', () => {
+  // Made-up sheets (test/fixtures/unknown-objects): from 2007 on a sun on the
+  // active viewport and one on a paper-space viewport, at every version a
+  // section and a detail view style, the detail one with an xrecord, and
+  // four kinds of Advance Steel records, one on a pipe line. ACadSharp reads
+  // none of these; the engine keeps each as the bytes it was read with.
+  const fixtures = fileURLToPath(
+    new URL('../fixtures/unknown-objects/', import.meta.url),
+  );
+  const AT: Array<[string, string, number]> = [
+    ['2018', 'AC1032', 10],
+    ['2013', 'AC1027', 10],
+    ['2010', 'AC1024', 10],
+    ['2004', 'AC1018', 8],
+    ['2000', 'AC1015', 8],
+  ];
+  const records = (file: string) =>
+    execFileSync(enginePath(), ['read', join(dir, file), '--entities'], {
+      encoding: 'utf8',
+    })
+      .split('\n')
+      .filter((l) => l.includes('"type":"content"'))
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  const kept = (file: string) =>
+    records(file)
+      .filter((c) => c.raw)
+      .map(({ p: _p, ...c }) => JSON.stringify(c))
+      .sort();
+  const opsFile = (name: string, ops: unknown[]) => {
+    writeFileSync(join(dir, name), JSON.stringify({ ops }));
+    return name;
+  };
+  const noteLine = async (file: string) =>
+    String(
+      rowsOf(await ok('query', file, '--layer', 'NOTE'), 'entities')[0]?.h,
+    );
+
+  before(() => {
+    for (const [as] of AT)
+      copyFileSync(
+        join(fixtures, `unknown-${as}.dwg`),
+        join(dir, `unknown-${as}.dwg`),
+      );
+  });
+
+  it('a sheet holding them is editable as DWG, and info says a DXF copy would not keep them', async () => {
+    const info = await ok('info', 'unknown-2018.dwg');
+    assert.equal(info.editable, 'yes', String(info.editable_reason));
+    assert.match(
+      String(info.editable_reason),
+      /DXF copy would also not keep: VISUALSTYLE \(in DXF\).*, nor objects the CAD library cannot read: .*sun settings \(SUN\)/,
+    );
+    const names = kept('unknown-2018.dwg').map((c) => JSON.parse(c).name);
+    for (const [name, count] of [
+      ['SUN', 2],
+      ['ACDBSECTIONVIEWSTYLE', 1],
+      ['ACDBDETAILVIEWSTYLE', 1],
+      ['ASTDWGID', 1],
+      ['ASTCOUNTER', 3],
+      ['ASTDBUNITS', 1],
+      ['ASTDBCLASSREGIST', 1],
+    ] as const)
+      assert.equal(names.filter((n) => n === name).length, count, name);
+  });
+
+  for (const [as, code, count] of AT)
+    it(`edits a ${as} sheet: only the moved line changes, each object is kept byte for byte`, async () => {
+      const file = `unknown-${as}.dwg`;
+      const before = kept(file);
+      assert.equal(before.length, count);
+      const h = await noteLine(file);
+      const out = `unknown-${as}-moved.dwg`;
+      const doc = await ok(
+        'edit',
+        file,
+        '--ops',
+        opsFile(`unknown-move-${as}.json`, [{ op: 'move', h, by: [0, -200] }]),
+        '--out',
+        out,
+        '--as',
+        as,
+      );
+      assert.equal(doc.version, code);
+      assert.equal(doc.entities_changed, 1);
+      assert.deepEqual(
+        rowsOf(await ok('diff', file, out, '--each'), 'entities').map((r) => [
+          r.h,
+          r.change,
+        ]),
+        [[h, 'changed: geometry']],
+      );
+      assert.deepEqual(kept(out), before);
+      // The xrecord on the detail view style, which hangs on what was lost
+      // before, is kept too.
+      const notes = (f: string) =>
+        records(f).filter((c) => c.under === 'ACDBDETAILVIEWSTYLE');
+      assert.equal(notes(out).length, 1);
+      assert.deepEqual(notes(out), notes(file));
+    });
+
+  it('deletes the pipe line that holds an Advance Steel record, and the record goes with it', async () => {
+    const pipe = records('unknown-2018.dwg').find(
+      (c) =>
+        c.raw && c.name === 'ASTCOUNTER' && !['', '0'].includes(String(c.top)),
+    );
+    assert.ok(pipe, 'a record on a pipe line');
+    const doc = await ok(
+      'edit',
+      'unknown-2018.dwg',
+      '--ops',
+      opsFile('unknown-delete.json', [{ op: 'delete', h: pipe.top }]),
+      '--out',
+      'unknown-no-pipe.dwg',
+    );
+    assert.equal(doc.entities_deleted, 1);
+    assert.deepEqual(
+      kept('unknown-no-pipe.dwg'),
+      kept('unknown-2018.dwg').filter((c) => JSON.parse(c).h !== pipe.h),
+    );
+  });
+
+  it('refuses a DXF copy and another version, and names the types in plain words', async () => {
+    const dxf = await fails(
+      'would_lose',
+      'convert',
+      'unknown-2018.dwg',
+      '--out',
+      'unknown-copy.dxf',
+    );
+    assert.match(
+      String(dxf.message),
+      /a DXF copy would not keep: .*, nor objects the CAD library cannot read: .*sun settings \(SUN\).*; write a DWG instead/,
+    );
+    assert.match(String(dxf.unknown_types), /Advance Steel records \(/);
+    const older = await fails(
+      'would_lose',
+      'convert',
+      'unknown-2018.dwg',
+      '--out',
+      'unknown-to-2013.dwg',
+      '--as',
+      '2013',
+    );
+    assert.match(
+      String(older.message),
+      /which only a DWG copy of its own version keeps: .*section view styles \(ACDBSECTIONVIEWSTYLE\).*; write a DWG of its own version instead, with `--as 2018`/,
+    );
+    for (const f of ['unknown-copy.dxf', 'unknown-to-2013.dwg'])
+      assert.equal(existsSync(join(dir, f)), false);
+  });
+
+  it('converts to its own version with every object kept', async () => {
+    await ok(
+      'convert',
+      'unknown-2013.dwg',
+      '--out',
+      'unknown-2013-copy.dwg',
+      '--as',
+      '2013',
+    );
+    assert.deepEqual(kept('unknown-2013-copy.dwg'), kept('unknown-2013.dwg'));
   });
 });
