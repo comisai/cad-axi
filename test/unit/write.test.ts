@@ -361,6 +361,289 @@ function drawing(entities: Entity[]): Drawing {
   return d;
 }
 
+describe('hatches, splines and dimensions', () => {
+  const one = (x: unknown) => code(() => checkSpec({ entities: [x] }, base()));
+  const square = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ];
+
+  it('the grammar accepts hatches and splines', () => {
+    const spec = checkSpec(
+      {
+        entities: [
+          { kind: 'hatch', layer: 'SAN', loops: [square] },
+          {
+            kind: 'hatch',
+            pattern: 'ANSI31',
+            pattern_scale: 2,
+            pattern_angle: 15,
+            loops: [square, square],
+          },
+          {
+            kind: 'spline',
+            ctrl: [
+              [0, 0],
+              [1, 2],
+              [2, 0],
+              [3, 2],
+            ],
+          },
+          {
+            kind: 'spline',
+            degree: 2,
+            ctrl: [
+              [0, 0],
+              [1, 2],
+              [2, 0],
+            ],
+            knots: [0, 0, 0, 1, 1, 1],
+            weights: [1, 0.5, 1],
+          },
+          {
+            kind: 'spline',
+            fit: [
+              [0, 0],
+              [1, 2],
+              [2, 0],
+            ],
+          },
+        ],
+      },
+      base(),
+    );
+    assert.equal(spec.entities.length, 5);
+  });
+
+  it('the grammar refuses a malformed hatch or spline, and a dimension', () => {
+    const f = 'invalid_spec:spec.entities[0]';
+    assert.equal(
+      one({ kind: 'hatch', loops: [square.slice(0, 2)] }),
+      `${f}.loops[0]`,
+    );
+    assert.equal(one({ kind: 'hatch', loops: [] }), `${f}.loops`);
+    assert.equal(
+      one({ kind: 'hatch', loops: [square], pattern: 'BRICK' }),
+      `${f}.pattern`,
+    );
+    assert.equal(
+      one({ kind: 'hatch', loops: [square], pattern_scale: 2 }),
+      `${f}.pattern_scale`,
+    );
+    const ctrl = [
+      [0, 0],
+      [1, 1],
+      [2, 0],
+      [3, 1],
+    ];
+    assert.equal(one({ kind: 'spline', ctrl, fit: ctrl }), `${f}.fit`);
+    assert.equal(one({ kind: 'spline' }), `${f}.ctrl`);
+    assert.equal(one({ kind: 'spline', ctrl, knots: [0, 1] }), `${f}.knots`);
+    assert.equal(
+      one({ kind: 'spline', ctrl, knots: [0, 0, 0, 0, 1, 0.5, 1, 1] }),
+      `${f}.knots`,
+    );
+    assert.equal(
+      one({ kind: 'spline', ctrl, weights: [1, 0, 1, 1] }),
+      `${f}.weights[1]`,
+    );
+    assert.equal(one({ kind: 'spline', ctrl, degree: 4 }), `${f}.ctrl`);
+    // The writer's drawing of a new dimension is wrong, so none is offered.
+    assert.equal(
+      one({ kind: 'dimension', from: [0, 0], to: [1, 0], at: [0, 1] }),
+      `${f}.kind`,
+    );
+  });
+
+  it('an edit may not move a dimension, whose picture the writer does not redraw', () => {
+    const targets = {
+      kinds: new Map([
+        ['A', 'DIMENSION'],
+        ['B', 'HATCH'],
+      ]),
+      tags: new Map(),
+    };
+    assert.equal(
+      code(() =>
+        checkOps(
+          { ops: [{ op: 'move', h: 'A', by: [1, 0] }] },
+          base(),
+          targets,
+        ),
+      ),
+      'invalid_spec:ops[0].h',
+    );
+    assert.equal(
+      code(() =>
+        checkOps(
+          { ops: [{ op: 'move', h: 'B', by: [1, 0] }] },
+          base(),
+          targets,
+        ),
+      ),
+      'ok',
+    );
+    assert.equal(
+      code(() =>
+        checkOps(
+          { ops: [{ op: 'set_layer', h: 'A', layer: 'SAN' }] },
+          base(),
+          targets,
+        ),
+      ),
+      'ok',
+    );
+  });
+
+  it('the preflight keeps hatches and splines to DWG, where they are proved', () => {
+    const d = drawing([]);
+    d.kinds = new Map([
+      ['HATCH', 2],
+      ['SPLINE', 1],
+      ['DIMENSION', 3],
+    ]);
+    assert.equal(preflight(d, 'dwg').editable, true);
+    const toDxf = preflight(d, 'dxf');
+    assert.deepEqual(toDxf.losses, []);
+    assert.deepEqual(
+      toDxf.dxfOnly.map((l) => l.name),
+      ['HATCH (in DXF)', 'SPLINE (in DXF)'],
+    );
+    assert.match(toDxf.reason, /a DXF copy would not keep: HATCH \(in DXF\)/);
+    assert.match(toDxf.reason, /write a DWG instead/);
+    d.header.format = 'dxf';
+    assert.deepEqual(
+      preflight(d, 'dwg').losses.map((l) => l.name),
+      ['HATCH (in DXF)', 'SPLINE (in DXF)'],
+    );
+  });
+
+  it('the preflight refuses a pre-2013 copy of a spline that keeps both fit and control points', () => {
+    const both = drawing([
+      e({
+        kind: 'SPLINE',
+        degree: 3,
+        ctrl: [
+          [0, 0, 0],
+          [1, 1, 0],
+          [2, 0, 0],
+          [3, 1, 0],
+        ],
+        fit: [
+          [0, 0, 0],
+          [3, 1, 0],
+        ],
+        kp: 15,
+      }),
+    ]);
+    both.kinds = new Map([['SPLINE', 1]]);
+    assert.equal(preflight(both, 'dwg', 'AC1032').editable, true);
+    assert.deepEqual(
+      preflight(both, 'dwg', 'AC1018').losses.map((l) => l.name),
+      ['SPLINE (fit points before 2013)'],
+    );
+    const fitOnly = drawing([
+      e({ kind: 'SPLINE', degree: 3, ctrl: [], fit: [[0, 0, 0]], kp: 0 }),
+    ]);
+    fitOnly.kinds = new Map([['SPLINE', 1]]);
+    assert.equal(preflight(fitOnly, 'dwg', 'AC1018').editable, true);
+  });
+
+  it('the verify step checks the whole of a move, not one point', () => {
+    const move = (h: string) => [
+      { op: 'move', h, by: [10, 5] as [number, number] },
+    ];
+    const check = (a: Entity, b: Entity) =>
+      code(() => verifyEdit(drawing([a]), drawing([b]), move(a.h), []));
+
+    // A viewport keeps its size.
+    const vp = e({ kind: 'VIEWPORT', c: [1, 1, 0], w: 20, ht: 10 });
+    assert.equal(check(vp, { ...vp, c: [11, 6, 0] }), 'ok');
+    assert.equal(
+      check(vp, { ...vp, c: [11, 6, 0], w: 30, ht: 15 }),
+      'verify_failed:',
+    );
+    // A spline's tangents are directions.
+    const spline = e({
+      kind: 'SPLINE',
+      fit: [[0, 0, 0]],
+      tan0: [1, 0, 0],
+    });
+    assert.equal(check(spline, { ...spline, fit: [[10, 5, 0]] }), 'ok');
+    assert.equal(
+      check(spline, { ...spline, fit: [[10, 5, 0]], tan0: [11, 5, 0] }),
+      'verify_failed:',
+    );
+    // Aligned text moves its alignment point too.
+    const text = e({ kind: 'TEXT', raw: 'x', at: [0, 0, 0], align: [3, 0, 0] });
+    assert.equal(
+      check(text, { ...text, at: [10, 5, 0], align: [13, 5, 0] }),
+      'ok',
+    );
+    assert.equal(check(text, { ...text, at: [10, 5, 0] }), 'verify_failed:');
+    // With a flipped normal, world +x is the entity's own -x.
+    const circle = e({ kind: 'CIRCLE', c: [0, 0, 0], r: 1, n: [0, 0, -1] });
+    assert.equal(check(circle, { ...circle, c: [-10, 5, 0] }), 'ok');
+    assert.equal(check(circle, { ...circle, c: [10, 5, 0] }), 'verify_failed:');
+    // A hatch keeps its shape; its position sum shifts for every position.
+    const hatch = e({
+      kind: 'HATCH',
+      loops: [[[0, 0]]],
+      sig: 'a',
+      shape: 's',
+      npts: 3,
+      psum: [3, 6],
+    });
+    const there: Entity = {
+      ...hatch,
+      loops: [[[10, 5]]],
+      sig: 'b',
+      psum: [33, 21],
+    };
+    assert.equal(check(hatch, there), 'ok');
+    assert.equal(check(hatch, { ...there, shape: 't' }), 'verify_failed:');
+    assert.equal(check(hatch, { ...there, psum: [23, 16] }), 'verify_failed:');
+  });
+
+  it('the verify step sees a changed hatch boundary, spline flag or extended data', () => {
+    const hatch = e({
+      h: 'A',
+      kind: 'HATCH',
+      pattern: 'SOLID',
+      solid: true,
+      sig: '0123456789abcdef',
+    });
+    const text = e({
+      h: 'B',
+      kind: 'TEXT',
+      raw: 'x',
+      at: [0, 0, 0],
+      height: 1,
+      rot: 0,
+      xd: 'aaaaaaaaaaaaaaaa',
+    });
+    const spline = e({ h: 'C', kind: 'SPLINE', degree: 3, kp: 15 });
+    const src = drawing([hatch, text, spline]);
+    assert.deepEqual(verifyEdit(src, drawing([hatch, text, spline]), [], []), {
+      kept: 3,
+      changed: 0,
+      deleted: 0,
+      added: 0,
+    });
+    for (const out of [
+      [{ ...hatch, sig: 'fedcba9876543210' }, text, spline],
+      [hatch, { ...text, xd: 'bbbbbbbbbbbbbbbb' }, spline],
+      [hatch, text, { ...spline, kp: 0 }],
+    ])
+      assert.equal(
+        code(() => verifyEdit(src, drawing(out), [], [])),
+        'verify_failed:',
+      );
+  });
+});
+
 describe('the verify step', () => {
   const spec = checkSpec(
     {

@@ -13,7 +13,7 @@ import { overlaidPairs, pointText, viewportsOf } from '../model/viewports.ts';
 import { bounded, render } from '../output/toon.ts';
 import { compact, countLine, type Row, tableRow } from '../output/views.ts';
 import { VERSION } from '../version.ts';
-import { preflight } from '../write/preflight.ts';
+import { dxfDrops, preflight } from '../write/preflight.ts';
 import {
   binPath,
   deadlineOf,
@@ -167,7 +167,7 @@ export async function info(input: CommandInput): Promise<string> {
   // What a DXF copy would drop on top of that: `convert` names it too.
   const dxfOnly = preflight(d, 'dxf').dxfOnly;
   const dxfNote = dxfOnly.length
-    ? `. A DXF copy would also drop its own materials: ${dxfOnly.map((l) => `${l.name} (${l.count})`).join(', ')}`
+    ? `. A DXF copy would also ${dxfDrops(dxfOnly)}`
     : '';
   const pre2007 = d.header.version < 'AC1021';
   const full = input.values.full === true;

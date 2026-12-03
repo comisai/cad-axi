@@ -130,7 +130,7 @@ internal static class Writer
                 return null;
             }
             case "move":
-                Find(doc, op).ApplyTranslation(Xyz(op, "by"));
+                Move.By(Find(doc, op), Xyz(op, "by"));
                 return null;
             case "delete":
             {
@@ -315,6 +315,8 @@ internal static class Writer
                 RectangleWidth = Opt(e, "width", 0),
             },
             "insert" => Insert(doc, e),
+            "hatch" => Hatch(e),
+            "spline" => Spline(e),
             "attdef" => new AttributeDefinition
             {
                 Tag = Str(e, "tag") ?? throw new EngineError("usage"),
@@ -363,6 +365,101 @@ internal static class Writer
                 at.Value = a.Value.GetString() ?? "";
             }
         return insert;
+    }
+
+    // The line families of the patterns the grammar offers, at scale 1: the
+    // angle in degrees and the offset between lines, as acad.pat gives them.
+    private static readonly Dictionary<string, (double Angle, double Offset)[]> Patterns = new()
+    {
+        ["SOLID"] = [],
+        ["ANSI31"] = [(45, 3.175)],
+        ["ANSI37"] = [(45, 3.175), (135, 3.175)],
+    };
+
+    // A hatch of closed boundaries of straight edges, filled solid or with a
+    // named pattern.
+    private static Hatch Hatch(JsonElement e)
+    {
+        var name = Str(e, "pattern") ?? "SOLID";
+        if (!Patterns.TryGetValue(name, out var families)) throw new EngineError("usage");
+        var scale = Opt(e, "pattern_scale", 1);
+        var angle = Rad(Opt(e, "pattern_angle", 0));
+        var hatch = new Hatch();
+        if (name == "SOLID")
+        {
+            hatch.IsSolid = true;
+            hatch.Pattern = HatchPattern.Solid;
+            hatch.PatternType = (HatchPatternType)1; // DXF 76: 1 is a predefined pattern, which SOLID is too
+        }
+        else
+        {
+            hatch.IsSolid = false;
+            hatch.PatternType = (HatchPatternType)1; // DXF 76: 1 is a predefined pattern, which SOLID is too
+            hatch.PatternScale = scale;
+            hatch.PatternAngle = angle;
+            var pattern = new HatchPattern(name);
+            foreach (var (deg, offset) in families)
+            {
+                var a = Rad(deg) + angle;
+                var line = new HatchPattern.Line
+                {
+                    Angle = a,
+                    BasePoint = new XY(0, 0),
+                    Offset = new XY(-Math.Sin(a) * offset * scale, Math.Cos(a) * offset * scale),
+                };
+                pattern.Lines.Add(line);
+            }
+            hatch.Pattern = pattern;
+        }
+        foreach (var loop in e.GetProperty("loops").EnumerateArray())
+        {
+            var path = new Hatch.BoundaryPath();
+            path.Flags = BoundaryPathFlags.External | BoundaryPathFlags.Polyline;
+            var poly = new Hatch.BoundaryPath.Polyline { IsClosed = true };
+            foreach (var p in loop.EnumerateArray())
+                poly.Vertices.Add(new XYZ(Finite(p[0].GetDouble()), Finite(p[1].GetDouble()), 0));
+            path.Edges.Add(poly);
+            hatch.Paths.Add(path);
+        }
+        // The first loop is the outer one; the rest are islands.
+        for (var i = 1; i < hatch.Paths.Count; i++)
+            hatch.Paths[i].Flags = BoundaryPathFlags.Polyline | BoundaryPathFlags.Outermost;
+        return hatch;
+    }
+
+    // A spline of control points (with knots and weights), or of fit points.
+    private static Spline Spline(JsonElement e)
+    {
+        var spline = new Spline();
+        if (e.TryGetProperty("fit", out var fit))
+        {
+            spline.Degree = 3;
+            foreach (var p in fit.EnumerateArray())
+                spline.FitPoints.Add(new XYZ(Finite(p[0].GetDouble()), Finite(p[1].GetDouble()), 0));
+            spline.KnotParametrization = KnotParametrization.Chord;
+            spline.Flags1 |= SplineFlags1.MethodFitPoints;
+            return spline;
+        }
+        spline.Degree = (int)Opt(e, "degree", 3);
+        var ctrl = e.GetProperty("ctrl").EnumerateArray().ToArray();
+        foreach (var p in ctrl)
+            spline.ControlPoints.Add(new XYZ(Finite(p[0].GetDouble()), Finite(p[1].GetDouble()), 0));
+        if (e.TryGetProperty("knots", out var knots))
+            foreach (var k in knots.EnumerateArray()) spline.Knots.Add(Finite(k.GetDouble()));
+        else
+        {
+            var inner = ctrl.Length - spline.Degree - 1;
+            for (var i = 0; i <= spline.Degree; i++) spline.Knots.Add(0);
+            for (var i = 1; i <= inner; i++) spline.Knots.Add((double)i / (inner + 1));
+            for (var i = 0; i <= spline.Degree; i++) spline.Knots.Add(1);
+        }
+        if (e.TryGetProperty("weights", out var weights))
+        {
+            foreach (var w in weights.EnumerateArray()) spline.Weights.Add(Finite(w.GetDouble()));
+            spline.Flags |= SplineFlags.Rational;
+        }
+        spline.KnotParametrization = KnotParametrization.Custom;
+        return spline;
     }
 
     private static LwPolyline Polyline(JsonElement e)

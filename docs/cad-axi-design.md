@@ -270,14 +270,14 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 
 ### 8.6 Comparing
 
-- `diff <a> <b>` matches entities by handle, then reports added, removed and changed entities by layer, with what changed: geometry, layer, text or style. Geometry is compared with a relative tolerance of 1e-9.
+- `diff <a> <b>` matches entities by handle, then reports added, removed and changed entities by layer, with what changed: geometry, layer, text, style or extended data. Geometry is compared with a relative tolerance of 1e-9.
 - `check <file>` re-reads a file in a fresh engine process and checks that handles resolve, owners exist and counts agree. It works on any file, including the owner's.
 
 ### 8.7 Creating
 
 `create` writes a new drawing from a JSON specification that the worker writes with its own file tool.
 
-- **The specification** names units, layers (name, colour, linetype), text styles and a list of entities in the same grammar edits use (§8.8): lines, polylines with bulges, circles, arcs, text, MTEXT and inserts of blocks the specification defines.
+- **The specification** names units, layers (name, colour, linetype), text styles and a list of entities in the same grammar edits use (§8.8): lines, polylines with bulges, circles, arcs, text, MTEXT and inserts of blocks the specification defines. `create` also takes hatches (closed loops of straight edges; SOLID, ANSI31 or ANSI37) and splines (control points or fit points). It does not take dimensions.
 - **Validation** comes first: a bounded number of entities, finite coordinates within ±1e9 drawing units, text at most 2,000 code points, valid layer names, known linetypes. A specification can never add an external reference, image, OLE object, field, data link or network path.
 - **`--like <file>`** copies units, layers, linetypes and text styles from a source drawing. The result lies in the source's coordinates, so the owner can insert it over their own drawing. This is the overlay (§8.8).
 - **Output** is AC1032 DWG by default, or DXF by the output's name. The result reports the layer count from the readback, including layer `0`.
@@ -286,8 +286,8 @@ A layer is named exactly, or without regard to case when that is unambiguous. `-
 
 Every edit passes five checks.
 
-1. **A preflight decides whether the source can be re-saved at all.** The engine's class census lists every class in the file. An edit proceeds only when every class is on the tool's verified list: classes that the write matrix (§12) has shown survive a round trip. The list starts small and grows only with evidence. A class not on it stops the edit with `would_lose`, with the classes and their counts. AEC objects, proxies, unknown objects, tables and 3D solids start off the list.
-2. **Edits are data in a closed language.** The worker writes an operations file addressed by handles from `query`: `set_text`, `set_attribute`, `move`, `delete`, `set_layer`, `set_layer_props` (a layer's colour, linetype or on state), `add_layer`, `add_line`, `add_polyline`, `add_circle`, `add_arc`, `add_text`, `add_mtext` and `add_insert` (of a block the file defines). The front end validates it against a schema: at most 1,000 operations, handles that exist, finite coordinates, capped text, valid layer names. No operation can add an external reference, image, OLE object, field, data link or network path.
+1. **A preflight decides whether the source can be re-saved at all.** The engine's class census lists every class in the file. An edit proceeds only when every class is on the tool's verified list: classes that the write matrix (§12) has shown survive a round trip. The list starts small and grows only with evidence. A class not on it stops the edit with `would_lose`, with the classes and their counts. AEC objects, proxies, unknown objects, tables and 3D solids start off the list. Hatches and splines are on it between DWG files only (`docs/write-matrix.md`).
+2. **Edits are data in a closed language.** The worker writes an operations file addressed by handles from `query`: `set_text`, `set_attribute`, `move`, `delete`, `set_layer`, `set_layer_props` (a layer's colour, linetype or on state), `add_layer`, `add_line`, `add_polyline`, `add_circle`, `add_arc`, `add_text`, `add_mtext` and `add_insert` (of a block the file defines). The front end validates it against a schema: at most 1,000 operations, handles that exist, finite coordinates, capped text, valid layer names. No operation can add an external reference, image, OLE object, field, data link or network path. `move` shifts every position of an entity, in its own coordinate system, and changes nothing else; it refuses a dimension, whose picture is a stored block.
 3. **The output version defaults to AC1032.** `--as` accepts older versions with a warning that AutoCAD may ask to recover the file.
 4. **The tool checks its own output before it reports success** (§8.9).
 5. **An independent reader checks the writer in CI, and a person checks it before release** (§12).
@@ -299,8 +299,8 @@ Every edit passes five checks.
 - The engine writes to a temporary file beside `--out`, readable only by its owner.
 - A fresh engine process re-reads it.
 - The front end compares source and output:
-  - every untouched entity matches in kind, layer, geometry and text bytes;
-  - every operation's effect is present;
+  - every untouched entity matches in kind, layer, geometry, text bytes and extended data;
+  - every entity an operation names reads back as the source one with exactly that operation done;
   - the class census is unchanged, except as the operations intend.
 - For `create`, the comparison is against the specification.
 - Any mismatch deletes the temporary file and returns `verify_failed` with counts.

@@ -14,11 +14,13 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { decode } from '@toon-format/toon';
 import { blockQueryDxf, overlaySpec } from '../../test/fixtures/block-query.ts';
+import { dimensionsDxf } from '../../test/fixtures/dimensions.ts';
 import {
   minimalEditDxf,
   resizeLineOps,
   structuredEditDxf,
 } from '../../test/fixtures/edit-guard.ts';
+import { SHEET } from '../../test/fixtures/sheet.ts';
 
 const { values: v } = parseArgs({
   options: {
@@ -157,8 +159,10 @@ const libredwgKinds = (file) => {
   }
   const kinds = {};
   for (const o of doc?.OBJECTS ?? [])
-    if (typeof o.entity === 'string' && !IGNORED.has(o.entity))
-      kinds[o.entity] = (kinds[o.entity] ?? 0) + 1;
+    if (typeof o.entity === 'string' && !IGNORED.has(o.entity)) {
+      const kind = o.entity.startsWith('DIMENSION_') ? 'DIMENSION' : o.entity;
+      kinds[kind] = (kinds[kind] ?? 0) + 1;
+    }
   return { status: r.status, kinds, err: r.stderr.slice(-200) };
 };
 const ezdxfKinds = (file) => {
@@ -185,12 +189,17 @@ const same = (a, b) => {
   return diff;
 };
 
+writeFileSync(join(work, 'sheet.json'), JSON.stringify(SHEET));
+writeFileSync(join(work, 'dimensions.dxf'), dimensionsDxf());
 const rows = [];
 for (const as of ['2018', '2013', '2010', '2004', '2000']) {
   for (const format of ['dwg', 'dxf']) {
     for (const [how, args] of [
       ['create', ['create', '--spec', 'spec.json']],
       ['convert', ['convert', 'sample.dxf']],
+      // Hatches and splines; then dimensions, from another program's file.
+      ['sheet', ['create', '--spec', 'sheet.json']],
+      ['dimensions', ['convert', 'dimensions.dxf']],
     ]) {
       const out = `${how}-${as}.${format}`;
       const w = cli(...args, '--out', out, '--as', as);
@@ -246,6 +255,34 @@ for (const [name, fixture, kinds] of [
       read,
     );
   }
+}
+
+// An edit of a DWG that holds hatches and splines: every one is moved, and LibreDWG must still read every entity.
+{
+  const found = cli('query', 'sheet-2018.dwg', '--full', '--limit', '100');
+  const entities = found.status === 0 ? decode(found.stdout).entities : [];
+  const ops = (entities ?? [])
+    .filter((e) => e.kind === 'HATCH' || e.kind === 'SPLINE')
+    .map((e) => ({ op: 'move', h: String(e.h), by: [1000, 500] }));
+  writeFileSync(join(work, 'sheet-move.json'), JSON.stringify({ ops }));
+  const write = cli(
+    'edit',
+    'sheet-2018.dwg',
+    '--ops',
+    'sheet-move.json',
+    '--out',
+    'sheet-moved.dwg',
+  );
+  const mine = engineKinds('sheet-moved.dwg');
+  const read = libredwgKinds('sheet-moved.dwg');
+  gate(
+    'edit a sheet, moving its hatches and splines: LibreDWG reads every entity',
+    ops.length === 6 &&
+      write.status === 0 &&
+      read.status === 0 &&
+      Object.keys(same(mine.kinds, read.kinds)).length === 0,
+    { write: write.stdout.slice(0, 300), diff: same(mine.kinds, read.kinds) },
+  );
 }
 
 writeFileSync(join(work, 'xref-host.dxf'), blockQueryDxf());
