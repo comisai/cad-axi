@@ -42,6 +42,8 @@ const cli = (args, cwd) => {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
     timeout: 300_000,
+    // Every read is timed as a parse, and nothing of a drawing is kept.
+    env: { ...process.env, CAD_AXI_CACHE: 'off' },
   });
   let doc = {};
   try {

@@ -92,7 +92,13 @@ export async function home(input: CommandInput): Promise<string> {
       continue;
     }
     try {
-      const d = await readPath(input.io, path, false);
+      const { drawing: d } = await readPath(
+        input.io,
+        path,
+        false,
+        MAX_BYTES,
+        true,
+      );
       const u = unitsOf(d.header.insunits, undefined);
       rows.push({
         file,
@@ -145,7 +151,13 @@ export async function home(input: CommandInput): Promise<string> {
 export async function info(input: CommandInput): Promise<string> {
   const file = input.positionals[0];
   if (!file) throw usage('Missing <file>.');
-  const { name, path, bytes, drawing: d } = await load(input, file, 'units');
+  const {
+    name,
+    path,
+    bytes,
+    cache,
+    drawing: d,
+  } = await load(input, file, 'units');
   const units = unitsOf(d.header.insunits, str(input.values, 'units'));
   const declared = unitsOf(d.header.insunits, undefined);
   const layouts = d.header.layouts.map((l) => {
@@ -245,6 +257,7 @@ export async function info(input: CommandInput): Promise<string> {
     editable: pf.editable ? 'yes' : 'no',
     editable_reason: pf.reason,
     read_warnings: d.end.errors + d.end.warnings || null,
+    cache,
   };
   if (full && pairs.length)
     doc.overlaid_viewports = pairs.slice(0, 100).map((p) =>

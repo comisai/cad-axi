@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A drawing already read is not parsed again. After a successful read the engine's records are kept in a private cache (`$XDG_CACHE_HOME/cad-axi` or `~/.cache/cad-axi`, folder 0700, entries 0600, at most 512 MB, least recently used dropped first), and the next reading command on the same file replays them and prints the same output. On an invented 10 MB DWG with 330,000 entities, a kept read took `info` from 5.0 s to 0.1 s, `blocks` from 6.7 s to 1.1 s and `layers` from 9.5 s to 2.6 s. A first read costs about what it did before.
+- An entry belongs to one file path, size, modification time and SHA-256, one engine build and one way of reading (`info` reads less than `layers` does, so each parses once), so a changed file is read again. A failed read is never kept, and a damaged entry is read as missing.
+- `info` adds `cache`: `hit`, `miss` or `off`. Reading commands take `--no-cache`, and `CAD_AXI_CACHE` names another folder or is `off`. `create`, `edit` and `convert` always parse the files they work from and check.
 - `info` adds `model_views` when a layout has viewports onto model space, for example `3 boxes shown by viewports; 2 print on the same place as another`. A sheet exported from a building model can hold every view side by side in model space, so a whole-file total counts each repeated view again.
 - `info --full` lists `overlaid_viewports`: pairs of viewports on one layout whose sheet rectangles share at least half of the larger one. A pair at one scale gives its `model_offset`, the model shift between the two views at the same sheet point.
 - Viewport rows in `info`'s `unit_evidence` and in `query` add `scale` (`1:100`) and `view_box`, the model box the viewport shows as `x0,y0,x1,y1`, ready for `--region`. A twisted or non-plan view gives no box and says why.

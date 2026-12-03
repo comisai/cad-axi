@@ -105,7 +105,12 @@ async function writeChecked<T>(
         },
       );
     // A fresh engine process reads the output again.
-    const written = await readPath(input.io, tmp, true, 256 * 1024 * 1024);
+    const { drawing: written } = await readPath(
+      input.io,
+      tmp,
+      true,
+      256 * 1024 * 1024,
+    );
     const result = check(written, w.added);
     try {
       linkSync(tmp, t.path);
@@ -199,7 +204,9 @@ export async function create(input: CommandInput): Promise<string> {
     throw usage('--spec <file.json> is required: the drawing to create.');
   const t = target(input);
   const like = str(input.values, 'like');
-  const source = like ? (await load(input, like, false)).drawing : null;
+  const source = like
+    ? (await load(input, like, false, { fresh: true })).drawing
+    : null;
   const spec = checkSpec(
     readJson(resolvePath(input.io, specPath), 'spec'),
     namesOf(source),
@@ -388,7 +395,7 @@ async function editLike(
     path: sourcePath,
     name,
     drawing: source,
-  } = await load(input, file, true);
+  } = await load(input, file, true, { fresh: true });
   refuse(source, t.format);
   let checked: Op[] = [];
   if (ops === null) {

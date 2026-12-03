@@ -46,7 +46,7 @@ cad-axi is used by AI agents, so its output is part of its interface. These rule
 - **Errors:** an error prints `message`, `code` and `usage` on stdout, with exit code 1, or 2 for a usage error. A message never echoes the path, flag or value it was given.
 - **Honest numbers:** a number is measured, or it is absent. Never fill in a size, a unit or a length the file does not state.
 - **Files are untrusted.** Bound everything a file can make large. Text from a file goes through the text-safety layer.
-- **No network, no extra writes.** The tool reads the files it is given and writes only `--out` and `--save`. It never replaces an existing file.
+- **No network, no extra writes.** The tool reads the files it is given and writes only `--out`, `--save` and its own cache of what it read. It never replaces an existing drawing.
 - **Writes are proved.** A change to writing comes with write-matrix tests that read the output back with an independent reader.
 - **Dependencies:** the front end has one runtime dependency and the engine one library, both pinned exactly. Discuss any new dependency in an issue first. Nothing licensed under the GPL ships in the package.
 - **Wording:** messages, help and docs use short, plain English sentences.
