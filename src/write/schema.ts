@@ -16,6 +16,7 @@ export const LIMITS = {
   linetypes: 100,
   styles: 100,
   points: 10_000,
+  loops: 100,
   text: 2000,
   coordinate: 1e9,
 };
@@ -32,7 +33,9 @@ export interface SpecEntity {
     | 'mtext'
     | 'point'
     | 'insert'
-    | 'attdef';
+    | 'attdef'
+    | 'hatch'
+    | 'spline';
   layer?: string;
   color?: number;
   linetype?: string;
@@ -57,6 +60,42 @@ export interface SpecEntity {
   tag?: string;
   prompt?: string;
   space?: string;
+  /** Hatch: closed boundary loops of straight edges. */
+  loops?: Array<Array<[number, number]>>;
+  pattern?: HatchPattern;
+  pattern_scale?: number;
+  /** Degrees. */
+  pattern_angle?: number;
+  /** Spline: control points with optional knots and weights, or fit points. */
+  ctrl?: Array<[number, number]>;
+  fit?: Array<[number, number]>;
+  degree?: number;
+  knots?: number[];
+  weights?: number[];
+}
+
+/**
+ * The hatch patterns the grammar writes, as AutoCAD's acad.pat defines them:
+ * for each line family its angle in degrees and its offset at scale 1.
+ */
+export const PATTERNS = {
+  SOLID: [],
+  ANSI31: [{ angle: 45, offset: 3.175 }],
+  ANSI37: [
+    { angle: 45, offset: 3.175 },
+    { angle: 135, offset: 3.175 },
+  ],
+} as const;
+export type HatchPattern = keyof typeof PATTERNS;
+
+/** Clamped uniform knots: what a spline without knots is given. */
+export function clampedKnots(points: number, degree: number): number[] {
+  const inner = points - degree - 1;
+  return [
+    ...Array<number>(degree + 1).fill(0),
+    ...Array.from({ length: inner }, (_, i) => (i + 1) / (inner + 1)),
+    ...Array<number>(degree + 1).fill(1),
+  ];
 }
 
 export interface Spec {
@@ -221,7 +260,22 @@ const FIELDS: Record<SpecEntity['kind'], string[]> = {
   point: ['at'],
   insert: ['block', 'at', 'scale', 'rotation', 'attribs'],
   attdef: ['tag', 'prompt', 'value', 'at', 'height', 'style'],
+  hatch: ['loops', 'pattern', 'pattern_scale', 'pattern_angle'],
+  spline: ['ctrl', 'fit', 'degree', 'knots', 'weights'],
 };
+
+function points2(
+  value: unknown,
+  field: string,
+  min: number,
+): Array<[number, number]> {
+  const pts = arr(value, field, LIMITS.points);
+  if (pts.length < min) throw invalid(field, `needs at least ${min} points.`);
+  return pts.map((p, i) => {
+    const q = point(p, `${field}[${i}]`);
+    return [q[0], q[1]];
+  });
+}
 
 export function checkEntity(
   raw: unknown,
@@ -385,6 +439,93 @@ export function checkEntity(
           out[tag] = text(value, `${field}.attribs`, false);
         }
         e.attribs = out;
+      }
+      break;
+    }
+    case 'hatch': {
+      const loops = arr(o.loops, `${field}.loops`, LIMITS.loops);
+      if (!loops.length)
+        throw invalid(`${field}.loops`, 'needs at least one boundary loop.');
+      e.loops = loops.map((l, i) => points2(l, `${field}.loops[${i}]`, 3));
+      if (o.pattern !== undefined) {
+        if (typeof o.pattern !== 'string' || !(o.pattern in PATTERNS))
+          throw invalid(
+            `${field}.pattern`,
+            `must be one of ${Object.keys(PATTERNS).join(', ')}.`,
+          );
+        e.pattern = o.pattern as HatchPattern;
+      }
+      for (const k of ['pattern_scale', 'pattern_angle'] as const) {
+        if (o[k] === undefined) continue;
+        if ((e.pattern ?? 'SOLID') === 'SOLID')
+          throw invalid(
+            `${field}.${k}`,
+            'is for a patterned hatch, not SOLID.',
+          );
+        e[k] =
+          k === 'pattern_scale'
+            ? positive(o[k], `${field}.${k}`)
+            : num(o[k], `${field}.${k}`, 1e6);
+      }
+      break;
+    }
+    case 'spline': {
+      if (o.ctrl !== undefined && o.fit !== undefined)
+        throw invalid(
+          `${field}.fit`,
+          'and ctrl cannot both be given: a drawing keeps one or the other.',
+        );
+      if (o.fit !== undefined) {
+        for (const k of ['degree', 'knots', 'weights'])
+          if (o[k] !== undefined)
+            throw invalid(
+              `${field}.${k}`,
+              'is for control points, not fit points.',
+            );
+        e.fit = points2(o.fit, `${field}.fit`, 2);
+        break;
+      }
+      const degree =
+        o.degree === undefined ? 3 : num(o.degree, `${field}.degree`, 11);
+      if (!Number.isInteger(degree) || degree < 1)
+        throw invalid(
+          `${field}.degree`,
+          'must be a whole number from 1 to 11.',
+        );
+      if (o.ctrl === undefined)
+        throw invalid(
+          `${field}.ctrl`,
+          'or fit is required: the points of the spline.',
+        );
+      const ctrl = points2(o.ctrl, `${field}.ctrl`, 2);
+      if (ctrl.length < degree + 1)
+        throw invalid(
+          `${field}.ctrl`,
+          'needs at least one point more than the degree.',
+        );
+      e.ctrl = ctrl;
+      if (o.degree !== undefined) e.degree = degree;
+      if (o.knots !== undefined) {
+        const k = arr(o.knots, `${field}.knots`, LIMITS.points + 12).map(
+          (v, i) => num(v, `${field}.knots[${i}]`, 1e9),
+        );
+        if (k.length !== ctrl.length + degree + 1)
+          throw invalid(
+            `${field}.knots`,
+            'needs as many knots as control points plus the degree plus one.',
+          );
+        if (k.some((v, i) => i > 0 && v < (k[i - 1] as number)))
+          throw invalid(`${field}.knots`, 'must not decrease.');
+        e.knots = k;
+      }
+      if (o.weights !== undefined) {
+        const w = arr(o.weights, `${field}.weights`, LIMITS.points);
+        if (w.length !== ctrl.length)
+          throw invalid(
+            `${field}.weights`,
+            'needs one weight per control point.',
+          );
+        e.weights = w.map((v, i) => positive(v, `${field}.weights[${i}]`));
       }
       break;
     }
@@ -649,6 +790,11 @@ export function checkOps(raw: unknown, base: Names, targets: Targets): Op[] {
       case 'move': {
         only(x, ['op', 'h', 'by'], f);
         const h = handle();
+        if (targets.kinds.get(h) === 'DIMENSION')
+          throw invalid(
+            `${f}.h`,
+            'names a dimension, which is not moved: its picture is a block the writer does not redraw. Draw the change as an overlay with `create --like`.',
+          );
         touched.add(h);
         return { op, h, by: point(x.by, `${f}.by`) };
       }

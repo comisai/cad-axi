@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// Round-trip evidence for HATCH, SPLINE and DIMENSION on ACadSharp's sample
+// drawings, which AutoCAD wrote (docs/write-matrix.md). The engine re-saves
+// each sample as DWG and moves its hatches and splines; every record of those
+// kinds must read back as the tool's own verify step expects. The samples
+// hold other kinds the writer loses, so this asks the engine directly, not
+// the CLI, whose preflight would refuse them.
+//
+//   node scripts/oracles/sample-writes.mjs --engine <binary> --samples <dir>
+//     --work <dir> --report <file.json>
+import { spawnSync } from 'node:child_process';
+import {
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { changes } from '../../src/commands/compare.ts';
+import { emptyDrawing, reduce } from '../../src/model/drawing.ts';
+import { preflight } from '../../src/write/preflight.ts';
+import { carriedOut } from '../../src/write/verify.ts';
+
+const { values: v } = parseArgs({
+  options: {
+    engine: { type: 'string' },
+    samples: { type: 'string' },
+    work: { type: 'string' },
+    report: { type: 'string' },
+  },
+});
+const engine = resolve(v.engine);
+const work = resolve(v.work);
+rmSync(work, { recursive: true, force: true });
+mkdirSync(work, { recursive: true });
+
+const KINDS = ['HATCH', 'SPLINE', 'DIMENSION'];
+const BY = [1000, 500, 0];
+
+const run = (args) =>
+  spawnSync(engine, args, { encoding: 'utf8', maxBuffer: 1 << 30 });
+
+function read(file) {
+  const r = run(['read', file, '--entities']);
+  if (r.status !== 0) throw new Error(`the engine could not read ${file}`);
+  const d = emptyDrawing();
+  for (const line of r.stdout.split('\n'))
+    if (line) reduce(d, JSON.parse(line));
+  return d;
+}
+
+function write(source, ops, as, out) {
+  const opsFile = `${out}.ops.json`;
+  writeFileSync(opsFile, JSON.stringify({ ops }));
+  const r = run(['edit', source, '--ops', opsFile, '--out', out, '--as', as]);
+  if (r.status !== 0) throw new Error(`the engine could not write ${out}`);
+  return new Map(read(out).entities.map((e) => [e.h, e]));
+}
+
+const rows = [];
+const checked = Object.fromEntries(KINDS.map((k) => [k, 0]));
+const files = readdirSync(v.samples).filter((f) => /\.dwg$/i.test(f));
+for (const file of files) {
+  const source = join(v.samples, file);
+  statSync(source);
+  const d = read(source);
+  const mine = d.entities.filter((e) => KINDS.includes(e.kind));
+  // Move every hatch and spline of model space and the layouts.
+  const spaces = new Set(
+    [...d.blocks.values()].filter((b) => b.layout).map((b) => b.name),
+  );
+  const moves = mine
+    .filter((e) => e.kind !== 'DIMENSION' && spaces.has(e.owner))
+    .map((e) => ({ op: 'move', h: e.h, by: BY }));
+  for (const as of ['AC1032', 'AC1018']) {
+    // A pre-2013 copy of a spline with fit points is refused by the
+    // preflight; those splines are left out here for the same reason.
+    const refused = preflight(d, 'dwg', as).losses.some((l) =>
+      l.name.startsWith('SPLINE'),
+    );
+    for (const [how, ops] of [
+      ['re-saved', []],
+      ['moved', moves],
+    ]) {
+      const after = write(
+        source,
+        ops,
+        as,
+        join(work, `${file}-${as}-${how}.dwg`),
+      );
+      const moved = new Map(ops.map((o) => [o.h, o]));
+      const row = { file, as, how, compared: 0, wrong: [] };
+      for (const e of mine) {
+        if (refused && e.kind === 'SPLINE' && e.fit?.length) continue;
+        const got = after.get(e.h);
+        const op = moved.get(e.h);
+        const ok =
+          got && (op ? carriedOut(e, got, [op]) : changes(e, got).length === 0);
+        row.compared++;
+        if (!op || how === 'moved') checked[e.kind]++;
+        if (!ok) row.wrong.push(`${e.kind} ${e.h}`);
+      }
+      rows.push(row);
+    }
+  }
+}
+const failed = rows.filter((r) => r.wrong.length);
+const missing = KINDS.filter((k) => !checked[k]);
+const report = { samples: files.length, checked, rows };
+writeFileSync(v.report, JSON.stringify(report, null, 2));
+console.log(
+  `${files.length} samples; records compared: ${KINDS.map((k) => `${k} ${checked[k]}`).join(', ')}; ${failed.length} of ${rows.length} writes with a difference`,
+);
+for (const r of failed)
+  console.log(
+    `  ${r.file} ${r.as} ${r.how}: ${r.wrong.slice(0, 5).join(', ')}`,
+  );
+if (failed.length || missing.length || !files.length) process.exit(1);

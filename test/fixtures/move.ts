@@ -1,0 +1,78 @@
+// Entities whose move is easy to get wrong: a flipped normal, as mirrored
+// content has, and text placed by its alignment point. Made up.
+
+const pairs = (list: Array<[number, string | number]>) =>
+  list.map(([code, value]) => `${code}\n${value}\n`).join('');
+
+const FLIPPED: Array<[number, number]> = [
+  [210, 0],
+  [220, 0],
+  [230, -1],
+];
+
+/** A circle, a block insert and a text mirrored in X, and a centred text. */
+export function mirroredDxf(): string {
+  return pairs([
+    [0, 'SECTION'],
+    [2, 'HEADER'],
+    [9, '$ACADVER'],
+    [1, 'AC1015'],
+    [0, 'ENDSEC'],
+    [0, 'SECTION'],
+    [2, 'BLOCKS'],
+    [0, 'BLOCK'],
+    [8, '0'],
+    [2, 'MARKER'],
+    [70, 0],
+    [10, 0],
+    [20, 0],
+    [30, 0],
+    [0, 'LINE'],
+    [8, '0'],
+    [10, 0],
+    [20, 0],
+    [11, 1],
+    [21, 1],
+    [0, 'ENDBLK'],
+    [8, '0'],
+    [0, 'ENDSEC'],
+    [0, 'SECTION'],
+    [2, 'ENTITIES'],
+    [0, 'CIRCLE'],
+    [8, '0'],
+    [10, 10],
+    [20, 10],
+    [30, 0],
+    [40, 5],
+    ...FLIPPED,
+    [0, 'INSERT'],
+    [8, '0'],
+    [2, 'MARKER'],
+    [10, 40],
+    [20, 10],
+    [30, 0],
+    ...FLIPPED,
+    [0, 'TEXT'],
+    [8, '0'],
+    [10, 70],
+    [20, 10],
+    [30, 0],
+    [40, 5],
+    [1, 'MIRRORED'],
+    ...FLIPPED,
+    [0, 'TEXT'],
+    [8, '0'],
+    [10, 10],
+    [20, 40],
+    [30, 0],
+    [40, 5],
+    [1, 'CENTRED'],
+    [72, 1],
+    [11, 25],
+    [21, 42],
+    [31, 0],
+    [73, 2],
+    [0, 'ENDSEC'],
+    [0, 'EOF'],
+  ]);
+}

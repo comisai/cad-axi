@@ -9,12 +9,18 @@ import type { Drawing } from '../model/drawing.ts';
 
 // Measured on ACadSharp's sample drawings, made by AutoCAD in every version
 // from R14 to 2018, each converted to 2018 and 2004 and compared entity by
-// entity (docs/write-matrix.md). A kind is on the list only when it came
-// through unchanged in every file AND the engine reads all of its content,
-// so that the verify step would see a loss. Kinds that came through but
-// whose content the engine does not read (3D solids, meshes, regions,
-// dimensions, hatches, multileaders, tables) stay off: their survival is not
-// proved. Splines and tables changed or were lost, and stay off.
+// entity (docs/write-matrix.md, test/write/samples.test.ts). A kind is on
+// the list only when it came through unchanged in every file AND the engine
+// reads all of its content, so that the verify step would see a loss. Kinds
+// that came through but whose content the engine does not read (3D solids,
+// meshes, regions, multileaders, tables) stay off: their survival is not
+// proved. Tables were lost, and stay off.
+//
+// Hatches, splines and dimensions are read in full: every definition point,
+// a digest of every hatch boundary edge, and a digest of every entity's
+// extended data. Hatches and splines are proved in DWG only: the DXF reader
+// drops a hatch's style and adds a seed point, and drops a spline's knot
+// parametrization, so a DXF copy or a DXF source of them is refused.
 
 /** Entity kinds the write matrix carries without loss. */
 export const VERIFIED_KINDS: ReadonlySet<string> = new Set([
@@ -31,7 +37,13 @@ export const VERIFIED_KINDS: ReadonlySet<string> = new Set([
   'SOLID',
   '3DFACE',
   'VIEWPORT',
+  'HATCH',
+  'SPLINE',
+  'DIMENSION',
 ]);
+
+/** Verified kinds that DXF does not carry through the engine's reader. */
+export const DWG_ONLY_KINDS: ReadonlySet<string> = new Set(['HATCH', 'SPLINE']);
 
 /**
  * Classes whose objects the writer models itself: those it writes into every
@@ -79,15 +91,45 @@ export interface Preflight {
 }
 
 /**
+ * Splines a version before 2013 cannot keep whole. Such a file stores a
+ * spline by its fit points or by its control points, never both, and keeps
+ * the fit points only with chord knot parametrization; a spline that holds
+ * both, or fit points with another parametrization, loses some of them.
+ */
+function splinesLosingFit(d: Drawing): number {
+  let n = 0;
+  for (const e of d.entities)
+    if (
+      e.kind === 'SPLINE' &&
+      e.fit?.length &&
+      (e.ctrl?.length || (e.kp ?? 0) !== 0)
+    )
+      n++;
+  return n;
+}
+
+/** How a message names what only a DXF copy drops. */
+export function dxfDrops(list: readonly Loss[]): string {
+  const what = list.every((l) => l.what === 'object')
+    ? 'drop its own materials'
+    : 'not keep';
+  return `${what}: ${list
+    .slice(0, 4)
+    .map((l) => `${l.name} (${l.count})`)
+    .join(', ')}${list.length > 4 ? ', …' : ''}`;
+}
+
+/**
  * The DXF writer does not carry materials (measured: they are missing when
  * the DXF is read again). Every drawing from AutoCAD 2007 on holds the three
  * default materials, Global, ByLayer and ByBlock, and a CAD program makes them
  * again when it opens a file without them, so only other materials refuse a
- * DXF copy.
+ * DXF copy. `version` is the output's version code, when one is being written.
  */
 export function preflight(
   d: Drawing,
   format: 'dwg' | 'dxf' = 'dwg',
+  version?: string,
 ): Preflight {
   const losses: Loss[] = [];
   const dxfOnly: Loss[] = [];
@@ -99,9 +141,26 @@ export function preflight(
           count: o.count - (o.defaults ?? 0),
           what: 'object',
         });
+  // Kinds DXF cannot carry: from a DXF source no copy keeps them; from a DWG
+  // source only a DXF copy drops them.
+  const fromDxf = d.header.format === 'dxf';
   for (const [kind, count] of d.kinds)
     if (!VERIFIED_KINDS.has(kind))
       losses.push({ name: kind, count, what: 'entity' });
+    else if (DWG_ONLY_KINDS.has(kind) && count > 0) {
+      const loss: Loss = { name: `${kind} (in DXF)`, count, what: 'entity' };
+      if (fromDxf) losses.push(loss);
+      else if (format === 'dxf') dxfOnly.push(loss);
+    }
+  if (version && version < 'AC1027' && format === 'dwg' && !fromDxf) {
+    const fit = splinesLosingFit(d);
+    if (fit)
+      losses.push({
+        name: 'SPLINE (fit points before 2013)',
+        count: fit,
+        what: 'entity',
+      });
+  }
   // An entity class is judged by its entities' kind above.
   for (const c of d.classes)
     if (c.instances > 0 && !c.entity && !VERIFIED_CLASSES.has(c.name))
@@ -117,6 +176,7 @@ export function preflight(
     return true;
   });
   unique.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  dxfOnly.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   if (!unique.length && !dxfOnly.length)
     return {
       editable: true,
@@ -136,9 +196,7 @@ export function preflight(
         ]
       : []),
     ...(dxfOnly.length
-      ? [
-          `a DXF copy would ${unique.length ? 'also ' : ''}drop its own materials: ${named(dxfOnly)}`,
-        ]
+      ? [`a DXF copy would ${unique.length ? 'also ' : ''}${dxfDrops(dxfOnly)}`]
       : []),
   ].join('; ');
   const advice = unique.length

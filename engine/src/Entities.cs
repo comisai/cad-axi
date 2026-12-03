@@ -1,5 +1,9 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ACadSharp.Entities;
+using ACadSharp.XData;
 using CSMath;
 
 namespace CadAxi.Engine;
@@ -23,6 +27,7 @@ internal static class Entities
             w.WriteString("lt", e.LineType?.Name ?? "ByLayer");
             if (double.IsFinite(e.LineTypeScale) && e.LineTypeScale != 1) w.WriteNumber("lts", e.LineTypeScale);
             if (e.IsInvisible) w.WriteBoolean("invisible", true);
+            if (!unitEvidenceOnly) Xdata(w, e);
             Geometry(w, e, unitEvidenceOnly);
         });
     }
@@ -114,6 +119,20 @@ internal static class Entities
                 foreach (var c in s.FitPoints) Json.PointValue(w, c);
                 w.WriteEndArray();
                 Normal(w, s.Normal);
+                if (unitEvidenceOnly) break;
+                // The rest of what a spline holds, so that a write that
+                // changes it is seen: flags, tangents and tolerances.
+                w.WriteNumber("flags", (int)s.Flags);
+                // The "fit method" and "uses knot parameter" bits are stored
+                // from 2013 only, and follow from the fit points and the
+                // parametrization, which are compared themselves.
+                w.WriteNumber("flags1", (int)(s.Flags1 & ~(SplineFlags1.MethodFitPoints | SplineFlags1.UseKnotParameter)));
+                w.WriteNumber("kp", (int)s.KnotParametrization);
+                Json.Point(w, "tan0", s.StartTangent, lenient: true);
+                Json.Point(w, "tan1", s.EndTangent, lenient: true);
+                Json.Num(w, "ktol", Json.Safe(s.KnotTolerance));
+                Json.Num(w, "ctol", Json.Safe(s.ControlPointTolerance));
+                Json.Num(w, "ftol", Json.Safe(s.FitTolerance));
                 break;
             case Point pt:
                 Json.Point(w, "at", pt.Location);
@@ -197,6 +216,7 @@ internal static class Entities
                         w.WriteString("measurement_kind", "angle");
                 }
                 catch (Exception) { /* not every dimension kind can measure itself */ }
+                if (!unitEvidenceOnly) Dimension(w, d);
                 break;
             case Hatch hatch:
                 w.WriteString("pattern", hatch.Pattern?.Name ?? "");
@@ -222,6 +242,7 @@ internal static class Entities
                     w.WriteEndArray();
                 }
                 w.WriteEndArray();
+                if (!unitEvidenceOnly) HatchContent(w, hatch);
                 break;
             case Solid s:
                 Corners(w, s.FirstCorner, s.SecondCorner, s.ThirdCorner, s.FourthCorner);
@@ -278,6 +299,244 @@ internal static class Entities
                 break;
         }
     }
+
+    // Everything a dimension holds besides its picture, which is the block
+    // it names: its kind, style, definition points, angles and text placing.
+    private static void Dimension(Utf8JsonWriter w, Dimension d)
+    {
+        w.WriteNumber("dtype", (int)d.Flags);
+        w.WriteString("dimstyle", d.Style?.Name ?? "");
+        Json.Point(w, "def", d.DefinitionPoint, lenient: true);
+        Json.Point(w, "ins", d.InsertionPoint, lenient: true);
+        Json.Num(w, "trot", Json.Safe(d.TextRotation));
+        Json.Num(w, "hdir", Json.Safe(d.HorizontalDirection));
+        w.WriteNumber("dattach", (int)d.AttachmentPoint);
+        Json.Num(w, "lsf", Json.Safe(d.LineSpacingFactor));
+        w.WriteNumber("lss", (int)d.LineSpacingStyle);
+        if (d.FlipArrow1) w.WriteBoolean("flip1", true);
+        if (d.FlipArrow2) w.WriteBoolean("flip2", true);
+        Normal(w, d.Normal);
+        switch (d)
+        {
+            case DimensionLinear l:
+                Json.Point(w, "p1", l.FirstPoint, lenient: true);
+                Json.Point(w, "p2", l.SecondPoint, lenient: true);
+                Json.Num(w, "drot", Json.Safe(l.Rotation));
+                Json.Num(w, "erot", Json.Safe(l.ExtLineRotation));
+                break;
+            case DimensionAligned al:
+                Json.Point(w, "p1", al.FirstPoint, lenient: true);
+                Json.Point(w, "p2", al.SecondPoint, lenient: true);
+                Json.Num(w, "erot", Json.Safe(al.ExtLineRotation));
+                break;
+            case DimensionAngular2Line a2:
+                Json.Point(w, "p1", a2.FirstPoint, lenient: true);
+                Json.Point(w, "p2", a2.SecondPoint, lenient: true);
+                Json.Point(w, "vertex", a2.AngleVertex, lenient: true);
+                Json.Point(w, "arcpt", a2.DimensionArc, lenient: true);
+                break;
+            case DimensionAngular3Pt a3:
+                Json.Point(w, "p1", a3.FirstPoint, lenient: true);
+                Json.Point(w, "p2", a3.SecondPoint, lenient: true);
+                Json.Point(w, "vertex", a3.AngleVertex, lenient: true);
+                break;
+            case DimensionRadius r:
+                Json.Point(w, "vertex", r.AngleVertex, lenient: true);
+                Json.Num(w, "leader", Json.Safe(r.LeaderLength));
+                break;
+            case DimensionDiameter dd:
+                Json.Point(w, "vertex", dd.AngleVertex, lenient: true);
+                Json.Num(w, "leader", Json.Safe(dd.LeaderLength));
+                break;
+            case DimensionOrdinate o:
+                Json.Point(w, "feature", o.FeatureLocation, lenient: true);
+                Json.Point(w, "leader_end", o.LeaderEndpoint, lenient: true);
+                break;
+            case DimensionArc arc:
+                Json.Point(w, "p1", arc.FirstPoint, lenient: true);
+                Json.Point(w, "p2", arc.SecondPoint, lenient: true);
+                Json.Point(w, "arc_center", arc.Center, lenient: true);
+                Json.Num(w, "arc_a0", Json.Safe(arc.StartAngle));
+                Json.Num(w, "arc_a1", Json.Safe(arc.EndAngle));
+                if (arc.IsPartial) w.WriteBoolean("partial", true);
+                if (arc.HasLeader) w.WriteBoolean("has_leader", true);
+                Json.Point(w, "lp1", arc.LeaderPoint1, lenient: true);
+                Json.Point(w, "lp2", arc.LeaderPoint2, lenient: true);
+                break;
+        }
+    }
+
+    // A hatch's settings, and digests of its exact boundary edges, pattern
+    // lines, gradient and seed points. The digests keep the record small
+    // however many edges a boundary has; the flattened loops above are for
+    // drawing. `sig` covers all of it. `shape` covers all but the positions,
+    // which `npts` and `psum` sum up, so that a move can be checked: the
+    // shape must stay and the sum must shift by the offset times the count.
+    private static void HatchContent(Utf8JsonWriter w, Hatch h)
+    {
+        w.WriteNumber("ptype", (int)h.PatternType);
+        Json.Num(w, "pangle", Json.Safe(h.PatternAngle));
+        Json.Num(w, "pscale", Json.Safe(h.PatternScale));
+        if (h.IsDouble) w.WriteBoolean("double", true);
+        if (h.IsAssociative) w.WriteBoolean("assoc", true);
+        w.WriteNumber("hstyle", (int)h.Style);
+        w.WriteNumber("npaths", h.Paths.Count);
+        w.WriteNumber("nedges", h.Paths.Sum(p => p.Edges.Count));
+        var b = new HatchDigest();
+        foreach (var path in h.Paths)
+        {
+            b.Word($"path {(int)path.Flags}\n");
+            foreach (var edge in path.Edges)
+            {
+                switch (edge)
+                {
+                    case Hatch.BoundaryPath.Polyline pl:
+                        b.Word(pl.IsClosed ? "P 1" : "P 0");
+                        foreach (var v in pl.Vertices)
+                        {
+                            b.Position(v.X, v.Y);
+                            b.Value(v.Z);
+                        }
+                        break;
+                    case Hatch.BoundaryPath.Line ln:
+                        b.Word("L");
+                        b.Position(ln.Start.X, ln.Start.Y);
+                        b.Position(ln.End.X, ln.End.Y);
+                        break;
+                    case Hatch.BoundaryPath.Arc ar:
+                        b.Word("A");
+                        b.Position(ar.Center.X, ar.Center.Y);
+                        b.Value(ar.Radius, ar.StartAngle, ar.EndAngle, ar.CounterClockWise ? 1 : 0);
+                        break;
+                    case Hatch.BoundaryPath.Ellipse el:
+                        b.Word("E");
+                        b.Position(el.Center.X, el.Center.Y);
+                        b.Value(el.MajorAxisEndPoint.X, el.MajorAxisEndPoint.Y,
+                            el.RadiusRatio, el.StartAngle, el.EndAngle, el.CounterClockWise ? 1 : 0);
+                        break;
+                    case Hatch.BoundaryPath.Spline sp:
+                        b.Word("S");
+                        b.Value(sp.Degree, sp.IsRational ? 1 : 0, sp.IsPeriodic ? 1 : 0);
+                        b.Word(" k");
+                        foreach (var k in sp.Knots) b.Value(k);
+                        b.Word(" c");
+                        foreach (var c in sp.ControlPoints)
+                        {
+                            b.Position(c.X, c.Y);
+                            b.Value(c.Z);
+                        }
+                        b.Word(" f");
+                        foreach (var f in sp.FitPoints) b.Position(f.X, f.Y);
+                        b.Word(" t");
+                        b.Value(sp.StartTangent.X, sp.StartTangent.Y, sp.EndTangent.X, sp.EndTangent.Y);
+                        break;
+                    default:
+                        b.Word("?" + edge.GetType().Name);
+                        break;
+                }
+                b.Word("\n");
+            }
+            b.Word("bound");
+            foreach (var e in path.Entities) b.Word(" " + e.Handle.ToString("X"));
+            b.Word("\n");
+        }
+        b.Word($"pattern {h.Pattern?.Name}\n");
+        foreach (var line in h.Pattern?.Lines ?? [])
+        {
+            b.Word("pl");
+            b.Position(line.BasePoint.X, line.BasePoint.Y);
+            b.Value(line.Angle, line.Offset.X, line.Offset.Y);
+            foreach (var dash in line.DashLengths) b.Value(dash);
+            b.Word("\n");
+        }
+        var g = h.GradientColor;
+        if (g is not null && g.Enabled)
+        {
+            b.Word($"gradient {g.Name}");
+            b.Value(g.Angle, g.Shift, g.IsSingleColorGradient ? 1 : 0, g.ColorTint);
+            foreach (var c in g.Colors)
+            {
+                b.Value(c.Value);
+                b.Word(c.Color.IsTrueColor ? $" #{c.Color.R:x2}{c.Color.G:x2}{c.Color.B:x2}" : $" {c.Color.Index}");
+            }
+            b.Word("\n");
+        }
+        b.Word("seeds");
+        foreach (var s in h.SeedPoints) b.Position(s.X, s.Y);
+        w.WriteString("sig", Digest(b.All.ToString()));
+        w.WriteString("shape", Digest(b.Shape.ToString()));
+        w.WriteNumber("npts", b.Count);
+        w.WriteStartArray("psum");
+        Json.Value(w, b.SumX);
+        Json.Value(w, b.SumY);
+        w.WriteEndArray();
+    }
+
+    private sealed class HatchDigest
+    {
+        public StringBuilder All { get; } = new();
+        public StringBuilder Shape { get; } = new();
+        public int Count { get; private set; }
+        public double SumX { get; private set; }
+        public double SumY { get; private set; }
+
+        public void Word(string text)
+        {
+            All.Append(text);
+            Shape.Append(text);
+        }
+
+        public void Value(params double[] values)
+        {
+            Nums(All, values);
+            Nums(Shape, values);
+        }
+
+        public void Position(double x, double y)
+        {
+            Nums(All, x, y);
+            Shape.Append(" @");
+            Count++;
+            SumX += x;
+            SumY += y;
+        }
+    }
+
+    // Extended data (application data on the entity, such as a dimension's
+    // style overrides), as a digest of every application's records, so a
+    // write that drops or changes them is seen.
+    private static void Xdata(Utf8JsonWriter w, Entity e)
+    {
+        var b = new StringBuilder();
+        var any = false;
+        foreach (var (app, data) in e.ExtendedData.OrderBy(x => x.Key.Name, StringComparer.Ordinal))
+        {
+            any = true;
+            b.Append("app ").Append(app.Name).Append('\n');
+            foreach (var r in data.Records)
+            {
+                b.Append((int)r.Code).Append(' ');
+                switch (r.RawValue)
+                {
+                    case double d: Nums(b, d); break;
+                    case XYZ p: Nums(b, p.X, p.Y, p.Z); break;
+                    case byte[] bytes: b.Append(Convert.ToHexString(bytes)); break;
+                    case IFormattable f: b.Append(f.ToString(null, CultureInfo.InvariantCulture)); break;
+                    case { } o: b.Append(o.ToString()); break;
+                }
+                b.Append('\n');
+            }
+        }
+        if (any) w.WriteString("xd", Digest(b.ToString()));
+    }
+
+    private static void Nums(StringBuilder b, params double[] values)
+    {
+        foreach (var v in values) b.Append(' ').Append(v.ToString("R", CultureInfo.InvariantCulture));
+    }
+
+    private static string Digest(string text) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
 
     private static void Text(Utf8JsonWriter w, TextEntity t)
     {

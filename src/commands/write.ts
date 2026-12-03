@@ -351,8 +351,8 @@ function modelOf(d: Drawing): string {
   );
 }
 
-function refuse(d: Drawing, format: 'dwg' | 'dxf'): void {
-  const pf = preflight(d, format);
+function refuse(d: Drawing, format: 'dwg' | 'dxf', version: string): void {
+  const pf = preflight(d, format, version);
   if (pf.editable) return;
   const vertical = verticalClasses(d).length > 0;
   const named = (list: typeof pf.losses) =>
@@ -415,7 +415,7 @@ async function editLike(
     name,
     drawing: source,
   } = await load(input, file, true, { fresh: true });
-  refuse(source, t.format);
+  refuse(source, t.format, t.version);
   let checked: Op[] = [];
   if (ops === null) {
     const opsPath = str(input.values, 'ops');

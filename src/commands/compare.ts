@@ -210,6 +210,7 @@ function same(a: unknown, b: unknown): boolean {
 
 const STYLE_KEYS = new Set(['color', 'rgb', 'lt', 'lts', 'style', 'invisible']);
 const TEXT_KEYS = new Set(['raw', 'text']);
+const DATA_KEYS = new Set(['xd']);
 const IGNORED = new Set(['h', 'owner', 'layer', 'kind']);
 
 /** What changed between two versions of one entity, by part. */
@@ -233,7 +234,13 @@ export function changes(a: Entity, b: Entity): string[] {
     }
     if (same(va, vb)) continue;
     parts.add(
-      TEXT_KEYS.has(k) ? 'text' : STYLE_KEYS.has(k) ? 'style' : 'geometry',
+      TEXT_KEYS.has(k)
+        ? 'text'
+        : STYLE_KEYS.has(k)
+          ? 'style'
+          : DATA_KEYS.has(k)
+            ? 'data'
+            : 'geometry',
     );
   }
   return [...parts];

@@ -132,6 +132,16 @@ with `markup.json`:
 ] }
 ```
 
+A markup can also fill an area or draw a curve:
+
+```json
+{ "entities": [
+  { "kind": "hatch", "pattern": "ANSI31", "pattern_scale": 50,
+    "loops": [[[0, 0], [2000, 0], [2000, 1000], [0, 1000]]] },
+  { "kind": "spline", "fit": [[0, 1500], [800, 1900], [1600, 1600]] }
+] }
+```
+
 ## Change a copy
 
 Take handles from `query`, write the operations, and give a new file:
@@ -152,7 +162,7 @@ with `ops.json`, naming the handle `query` printed:
 ] }
 ```
 
-An edit is refused with `would_lose` when the drawing holds anything the writer is not verified to keep; then use the overlay. Every written drawing is a draft: open it in your CAD program and run AUDIT before relying on it.
+An edit is refused with `would_lose` when the drawing holds anything the writer is not verified to keep; then use the overlay. Hatches and splines are kept from a DWG to a DWG only. `move` shifts an entity and nothing else, and does not move a dimension. Every written drawing is a draft: open it in your CAD program and run AUDIT before relying on it.
 
 ## Change a layer's colour, linetype or state
 
