@@ -19,8 +19,9 @@ import {
   primLength,
 } from '../model/geometry.ts';
 import { collectTexts, type TextItem } from '../model/texts.ts';
-import { insertScale, viewportScale } from '../model/unit-evidence.ts';
+import { insertScale } from '../model/unit-evidence.ts';
 import { metres, unitsOf } from '../model/units.ts';
+import { boxText, type ViewportView, viewportsOf } from '../model/viewports.ts';
 import { walk } from '../model/world.ts';
 import { countLine, listOutput, plural, type Row } from '../output/views.ts';
 import {
@@ -337,6 +338,7 @@ function detail(
   length: number | null,
   z: string,
   scale: P3 | undefined,
+  view: ViewportView | undefined,
 ): string | null {
   if (length !== null && e.kind !== 'CIRCLE')
     return `length ${round(length, 3)}${z}`;
@@ -368,17 +370,29 @@ function detail(
     ].join(', ');
   }
   if (e.kind === 'VIEWPORT') {
-    const ratio = viewportScale(e);
     const layout = layoutOf(d, e.owner);
+    const ratio = view?.ratio;
     return [
       ...(layout ? [layout] : []),
       ...(e.w !== undefined && e.ht !== undefined
-        ? [`paper ${e.w} × ${e.ht}`]
+        ? [`paper ${round(e.w, 3)} × ${round(e.ht, 3)}`]
         : []),
-      ...(e.view_height === undefined ? [] : [`view height ${e.view_height}`]),
-      ...(ratio === undefined
-        ? []
-        : [`paper/model ${Number(ratio.toPrecision(8))}`]),
+      ...(view?.paperView
+        ? ["the layout's paper view"]
+        : [
+            ...(e.view_height === undefined
+              ? []
+              : [`view height ${round(e.view_height, 3)}`]),
+            ...(ratio === undefined
+              ? []
+              : [
+                  `paper/model ${Number(ratio.toPrecision(8))}`,
+                  `scale ${view?.scale}`,
+                ]),
+            view?.viewBox
+              ? `view box ${boxText(view.viewBox)}`
+              : `view box not given: ${view?.reason ?? 'unknown'}`,
+          ]),
     ].join(', ');
   }
   if (e.raw !== undefined) return [...e.raw].slice(0, 40).join('');
@@ -545,7 +559,8 @@ export async function query(input: CommandInput): Promise<string> {
       }))
     : [];
   const missingHandles = new Set(handles);
-  const rows: Array<Row & { scale?: P3 | undefined }> = [];
+  const rows: Array<Row & { scale?: P3 | string | undefined }> = [];
+  const views = new Map(viewportsOf(d).map((v) => [v.e, v]));
   const spatial = input.values['3d'] === true;
   for (const item of walk(d, owners, { inserts: false })) {
     const e = item.e;
@@ -588,6 +603,7 @@ export async function query(input: CommandInput): Promise<string> {
             ),
           );
     const scale = e.kind === 'INSERT' ? insertScale(e) : undefined;
+    const view = views.get(e);
     rows.push({
       h: e.h,
       kind: e.kind,
@@ -601,8 +617,15 @@ export async function query(input: CommandInput): Promise<string> {
           ? ''
           : `, Z span ${round(z.z_span, 3)}${z.z_dominant_entities ? ' (Z-dominant)' : ''}`,
         scale,
+        view,
       ),
       ...(e.kind === 'INSERT' ? { block: e.block, scale } : {}),
+      ...(view && !view.paperView
+        ? {
+            scale: view.scale,
+            view_box: view.viewBox ? boxText(view.viewBox) : null,
+          }
+        : {}),
       ...(full || input.values.save ? vertexFields(e) : {}),
     });
     missingHandles.delete(e.h);
@@ -674,7 +697,10 @@ export async function query(input: CommandInput): Promise<string> {
   const shown = full ? rows : rows.slice(0, limit);
   const columns = ['h', 'kind', 'layer', 'at', 'detail'];
   const showInsertFields = full && shown.some((r) => r.kind === 'INSERT');
+  const showViewFields = full && shown.some((r) => 'view_box' in r);
   if (showInsertFields) columns.push('block', 'scale');
+  else if (showViewFields) columns.push('scale');
+  if (showViewFields) columns.push('view_box');
   if (full && shown.some((r) => 'vertices' in r)) columns.push('vertices');
   if (full && shown.some((r) => 'closed' in r))
     columns.push('closed', 'bulges', 'normal');
@@ -690,7 +716,9 @@ export async function query(input: CommandInput): Promise<string> {
       : '0 entities match',
     head: { space, length_mode, ...(saved ? { saved } : {}) },
     rows: showInsertFields
-      ? shown.map((r) => (r.scale ? { ...r, scale: r.scale.join(',') } : r))
+      ? shown.map((r) =>
+          Array.isArray(r.scale) ? { ...r, scale: r.scale.join(',') } : r,
+        )
       : shown,
     columns,
     help: rows.length

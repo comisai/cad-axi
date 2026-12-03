@@ -246,19 +246,35 @@ internal static class Entities
                 w.WriteBoolean("path_present", !string.IsNullOrEmpty(image.Definition?.FileName));
                 break;
             case Viewport vp:
+                // Unit evidence reads every viewport too, so `info` can say
+                // which model box each one shows; a damaged number there is
+                // left out instead of failing the whole read.
                 if (unitEvidenceOnly)
                 {
+                    Json.Point(w, "c", vp.Center, lenient: true);
+                    if (double.IsFinite(vp.Width)) w.WriteNumber("w", vp.Width);
                     if (double.IsFinite(vp.Height)) w.WriteNumber("ht", vp.Height);
+                    if (double.IsFinite(vp.ViewCenter.X) && double.IsFinite(vp.ViewCenter.Y))
+                        Json.Point2Named(w, "view", vp.ViewCenter);
                     if (double.IsFinite(vp.ViewHeight)) w.WriteNumber("view_height", vp.ViewHeight);
-                    w.WriteNumber("id", vp.Id);
-                    break;
                 }
-                Json.Point(w, "c", vp.Center);
-                Json.Num(w, "w", vp.Width);
-                Json.Num(w, "ht", vp.Height);
-                Json.Point2Named(w, "view", vp.ViewCenter);
-                Json.Num(w, "view_height", vp.ViewHeight);
+                else
+                {
+                    Json.Point(w, "c", vp.Center);
+                    Json.Num(w, "w", vp.Width);
+                    Json.Num(w, "ht", vp.Height);
+                    Json.Point2Named(w, "view", vp.ViewCenter);
+                    Json.Num(w, "view_height", vp.ViewHeight);
+                }
                 w.WriteNumber("id", vp.Id);
+                // The view centre is in display coordinates around the target,
+                // turned by the twist; the front end maps it to model space only
+                // for an untwisted plan view.
+                if (double.IsFinite(vp.TwistAngle) && vp.TwistAngle != 0) w.WriteNumber("twist", vp.TwistAngle);
+                if (vp.ViewTarget.X != 0 || vp.ViewTarget.Y != 0 || vp.ViewTarget.Z != 0)
+                    Json.Point(w, "target", vp.ViewTarget, lenient: true);
+                if (vp.ViewDirection.X != 0 || vp.ViewDirection.Y != 0 || vp.ViewDirection.Z != 1)
+                    Json.Point(w, "view_dir", vp.ViewDirection, lenient: true);
                 break;
         }
     }
