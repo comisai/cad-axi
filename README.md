@@ -41,6 +41,7 @@ cad-axi layers <file>                    layers with their state, entity count a
 cad-axi blocks <file>                    blocks with insert counts and attribute tags
 cad-axi texts <file>                     the text on the drawing, decoded, with the stored form kept
 cad-axi query <file>                     entities by type, layer, block, area or handle, and counts of named blocks
+cad-axi area <file>                      plan area in square metres for each closed polyline and circle
 cad-axi measure <file>                   length by layer, linetype, colour, named group or pipe size
 cad-axi runs <file> --layer L            connected runs with the size labels beside them
 cad-axi render <file> --out f.svg        a picture to look at

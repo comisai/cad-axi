@@ -121,4 +121,8 @@ cad-axi convert plan.dwg --out plan-2013.dwg --as 2013
 
 If a DWG returns `encrypted`, ask for a copy saved without password protection. This verdict uses the security flags in the R2004 and later DWG header.
 
+## Room areas and vertices
+
 Use `cad-axi query plan.dwg --handle <h> --full` to inspect the endpoints of a line or the ordered vertices of a polyline. Use `--save vertices.json` to export all matching rows. Coordinates are world XYZ in drawing units. A 2D polyline also reports its normal, closure flag and the signed bulge from each vertex to the next in its stored plane.
+
+For room outlines, run `cad-axi area plan.dwg --layer ROOMS --save rooms.json`. Each row gives the world XY area in square metres for one closed polyline or circle. Curved polyline edges use their signed bulges. Each block placement contributes a separate row with its top-level insert handle. The default uses visible model-space layers. Use `--space` for a layout or `--all` to include off and frozen layers. Open boundaries are skipped. Use simple outlines for room takeoffs: crossing edges count algebraically, and holes or overlapping outlines are reported separately.

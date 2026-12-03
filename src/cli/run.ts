@@ -2,6 +2,7 @@
 // Everything goes to stdout. Exit codes: 0 ok, 1 error, 2 usage.
 
 import { encode } from '@toon-format/toon';
+import { area } from '../commands/area.ts';
 import {
   ALL_FLAG,
   FULL_FLAG,
@@ -194,6 +195,23 @@ export const COMMANDS: readonly CommandSpec[] = [
     summary:
       'Entities by kind, layer, block, region or handle, or counts of named blocks',
     run: query,
+  },
+  {
+    name: 'area',
+    args: FILE,
+    flags: {
+      layer: LAYER_FLAG,
+      space: SPACE_FLAG,
+      units: UNITS_FLAG,
+      all: ALL_FLAG,
+      limit: LIMIT_FLAG,
+      full: FULL_FLAG,
+      save: SAVE_FLAG,
+      ...READ,
+    },
+    summary:
+      'World XY area of each closed polyline and circle, in square metres',
+    run: area,
   },
   {
     name: 'measure',

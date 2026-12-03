@@ -41,6 +41,7 @@ const LISTS: Array<[string, string[]]> = [
   ['texts', ['texts', 'plan.dwg']],
   ['entities', ['query', 'plan.dwg']],
   ['groups', ['measure', 'plan.dwg']],
+  ['areas', ['area', 'plan.dwg']],
   ['sizes', ['measure', 'plan.dwg', '--by', 'size', '--layer', 'SAN']],
   ['runs', ['runs', 'plan.dwg', '--layer', 'SAN']],
   ['layers', ['diff', 'plan.dwg', 'plan.dxf']],
