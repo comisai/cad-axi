@@ -2,6 +2,8 @@
 
 ## 0.2.3
 
+Not run for this release: the live test on real drawings for the release commit, and opening written files in AutoCAD or DWG TrueView with AUDIT ([releasing](docs/releasing.md)). Neither was available.
+
 ### Changed output that callers read
 
 For callers that parse results, such as the Comis drawing skills. The details are in the list below.
