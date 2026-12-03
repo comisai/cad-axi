@@ -45,6 +45,8 @@ cad-axi query <file>                     entities by type, layer, block, area or
 cad-axi area <file>                      plan area in square metres for each closed polyline and circle
 cad-axi measure <file>                   length by layer, linetype, colour, named group or pipe size
 cad-axi runs <file> --layer L            connected runs with the size labels beside them
+cad-axi overlap <file> --region A --region B
+                                         what view B adds to view A, for two views of one floor
 cad-axi render <file> --out f.svg        a picture to look at
 cad-axi diff <a> <b>                     what changed between two drawings
 cad-axi check <file>                     print each verdict and exit 1 if any check fails
@@ -57,7 +59,7 @@ cad-axi version                          the package, engine and ACadSharp versi
 
 `cad-axi help <command>` gives each command's flags. Takeoffs measure plan length in world XY. Pass `--3d` to measure in XYZ and check `length_mode` in the result.
 
-`cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. A conflicting `--units` exits with a usage error. Takeoff lengths are printed in metres once the unit is known.
+`cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. Its `model_views` line says how many model boxes the layout viewports show and how many print on the same place of the sheet. `--full` gives each viewport's scale and `view_box`, and the `overlaid_viewports` pairs with their model offset. `cad-axi overlap <file> --region <A> --region <B>` then says how much of view B, by layer or group and by block, view A already holds, so the two views are not added. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. A conflicting `--units` exits with a usage error. Takeoff lengths are printed in metres once the unit is known.
 
 `cad-axi info <file> --full` lists external drawing references with their filenames and folders relative to the host drawing where known. The `availability` field in these rows and in `blocks --full` reports `present`, `missing` or `unchecked`. A present reference is a local file whose geometry is still outside the takeoff. `cad-axi texts <file> --full` shows the raw text and identifies legacy Hebrew decoding.
 

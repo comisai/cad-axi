@@ -44,7 +44,7 @@ interface Group {
 }
 
 /** Validate the group syntax before looking up layer names in the drawing. */
-function groupFlags(input: CommandInput, required: boolean) {
+export function groupFlags(input: CommandInput, required: boolean) {
   const named = new Map<string, string>();
   for (const g of list(input.values, 'group')) {
     const eq = g.indexOf('=');
@@ -73,7 +73,10 @@ function groupFlags(input: CommandInput, required: boolean) {
 }
 
 /** `--group name=LAYER+LAYER`, or one group per `--layer`. */
-function groupsOf(d: Drawing, flags: ReturnType<typeof groupFlags>): Group[] {
+export function groupsOf(
+  d: Drawing,
+  flags: ReturnType<typeof groupFlags>,
+): Group[] {
   const groups = new Map<string, Set<string>>();
   for (const [name, layers] of flags.named)
     groups.set(name, new Set(pickLayers(d, layers)));

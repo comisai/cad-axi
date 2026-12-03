@@ -17,6 +17,7 @@ import {
 import { check, diff, renderCommand } from '../commands/compare.ts';
 import { DESCRIPTION, home, info, version } from '../commands/info.ts';
 import { measure, runs } from '../commands/measure.ts';
+import { overlap } from '../commands/overlap.ts';
 import { blocks, layers, query, texts } from '../commands/tables.ts';
 import { convert, create, edit } from '../commands/write.ts';
 import { AxiError, usage } from '../errors.ts';
@@ -284,6 +285,41 @@ export const COMMANDS: readonly CommandSpec[] = [
     summary:
       'Connected runs on chosen layers, joined end to end, with the size labels beside them',
     run: runs,
+  },
+  {
+    name: 'overlap',
+    args: FILE,
+    flags: {
+      region: {
+        ...REGION_FLAG,
+        multiple: true,
+        required: true,
+        summary: 'View A, then view B: two boxes in drawing units',
+      },
+      layer: LAYER_FLAG,
+      group: GROUP,
+      shift: {
+        type: 'string',
+        value: '<dx,dy>',
+        summary:
+          'Model shift from view A to view B. Default: from two viewports that print on the same place, or found by vote',
+      },
+      tolerance: {
+        type: 'string',
+        value: '<units>',
+        summary:
+          'Lines of B this close to A, in drawing units, are on A; default 30 mm',
+      },
+      units: UNITS_FLAG,
+      all: ALL_FLAG,
+      limit: LIMIT_FLAG,
+      full: FULL_FLAG,
+      save: SAVE_FLAG,
+      ...READ,
+    },
+    summary:
+      'Net a repeated view: how much of view B, by layer or group and by block, view A already holds',
+    run: overlap,
   },
   {
     name: 'render',

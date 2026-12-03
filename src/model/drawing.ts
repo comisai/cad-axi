@@ -154,6 +154,9 @@ export interface Entity {
   view?: P2;
   view_height?: number;
   id?: number;
+  twist?: number;
+  target?: P3;
+  view_dir?: P3;
   class?: string;
 }
 

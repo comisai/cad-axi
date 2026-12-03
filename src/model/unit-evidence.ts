@@ -1,17 +1,10 @@
 import type { Drawing, Entity, P3 } from './drawing.ts';
 import { INSUNITS, matchingUnit, unitsOf } from './units.ts';
+import { boxText, viewportsOf } from './viewports.ts';
 
 export function insertScale(e: Entity): P3 | undefined {
   if (e.sx === undefined || e.sy === undefined || e.sz === undefined) return;
   return [e.sx, e.sy, e.sz];
-}
-
-/** Paper drawing units per model drawing unit. Viewport 1 is the paper view. */
-export function viewportScale(e: Entity): number | undefined {
-  if (e.id === 1 || !(e.ht && e.ht > 0 && e.view_height && e.view_height > 0))
-    return;
-  const ratio = e.ht / e.view_height;
-  return Number.isFinite(ratio) && ratio > 0 ? ratio : undefined;
 }
 
 function dimensionUnits(e: Entity): string | undefined {
@@ -52,6 +45,7 @@ export function unitEvidence(d: Drawing, full: boolean) {
   let dimensionCount = 0;
   let referenceCount = 0;
   let viewportCount = 0;
+  const views = new Map(viewportsOf(d).map((v) => [v.e, v]));
   const record = (
     sample: Array<Record<string, unknown>>,
     row: Record<string, unknown>,
@@ -122,8 +116,8 @@ export function unitEvidence(d: Drawing, full: boolean) {
         'scaled external reference',
       );
     } else if (e.kind === 'VIEWPORT') {
-      const ratio = viewportScale(e);
-      if (ratio === undefined) continue;
+      const view = views.get(e);
+      if (!view || view.paperView || view.ratio === undefined) continue;
       viewportCount++;
       if (viewports.length < limit)
         viewports.push({
@@ -131,7 +125,11 @@ export function unitEvidence(d: Drawing, full: boolean) {
           layout,
           paper_height: e.ht,
           model_height: e.view_height,
-          paper_per_model: ratio,
+          paper_per_model: view.ratio,
+          scale: view.scale,
+          view_box: view.viewBox
+            ? boxText(view.viewBox)
+            : `not given: ${view.reason}`,
         });
     }
   }
