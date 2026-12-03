@@ -318,15 +318,24 @@ export async function measure(input: CommandInput): Promise<string> {
     spatial,
     ...(layerSet ? { layers: layerSet } : {}),
   });
-  const keyOf = (p: Piece): string[] => {
-    if (groups.length)
-      return groups
-        .filter((g) => g.layers.has(p.item.layer))
-        .map((g) => g.name);
-    if (by === 'linetype') return [p.item.linetype];
-    if (by === 'color') return [String(p.item.color)];
-    return [p.item.layer];
+  // With --layer or --group, --by color or linetype splits each of them.
+  const split = (p: Piece): string | null => {
+    if (by === 'linetype') return p.item.linetype;
+    if (by === 'color') return String(p.item.color);
+    return null;
   };
+  const keyOf = (p: Piece): string[] => {
+    const part = split(p);
+    if (!groups.length) return [part ?? p.item.layer];
+    return groups
+      .filter((g) => g.layers.has(p.item.layer))
+      .map((g) => {
+        if (part === null) return g.name;
+        splitGroups.add(g.name);
+        return `${g.name} · ${part}`;
+      });
+  };
+  const splitGroups = new Set<string>();
   const rows = new Map<
     string,
     {
@@ -353,7 +362,7 @@ export async function measure(input: CommandInput): Promise<string> {
       rows.set(key, row);
     }
   for (const g of groups)
-    if (!rows.has(g.name))
+    if (!rows.has(g.name) && !splitGroups.has(g.name))
       rows.set(g.name, {
         group: g.name,
         length: 0,
@@ -386,7 +395,7 @@ export async function measure(input: CommandInput): Promise<string> {
   return listOutput({
     key: 'groups',
     summary: out.length
-      ? `${shown.length} of ${out.length} ${groups.length ? 'groups' : `${by}s`}, ${total} m in all`
+      ? `${shown.length} of ${out.length} ${groups.length ? (splitGroups.size ? `rows by group and ${by}` : 'groups') : `${by}s`}, ${total} m in all`
       : '0 lines, arcs or polylines in that space',
     head: {
       space,

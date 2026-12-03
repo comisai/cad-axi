@@ -17,6 +17,7 @@ import { before, describe, it } from 'node:test';
 import { blockQueryDxf, overlaySpec } from '../fixtures/block-query.ts';
 import {
   dxfWithEmptyDictionary,
+  dxfWithMaterials,
   minimalEditDxf,
   resizeLineOps,
   structuredEditDxf,
@@ -255,8 +256,7 @@ describe('convert', () => {
   for (const [as, code] of VERSIONS.slice(0, 3))
     for (const ext of ['dwg', 'dxf'])
       it(`copies the sample to ${as} as ${ext.toUpperCase()} with nothing lost`, async () => {
-        // The DXF writer does not carry materials, so DXF copies start from the DXF.
-        const source = ext === 'dxf' ? 'plan.dxf' : 'plan.dwg';
+        const source = 'plan.dwg';
         const out = `conv-${as}.${ext}`;
         const doc = await ok('convert', source, '--out', out, '--as', as);
         assert.equal(doc.version, code);
@@ -269,15 +269,68 @@ describe('convert', () => {
         assert.equal(rows.get('SAN')?.length, m(ANSWERS.san));
       });
 
-  it('refuses a DXF copy of a drawing with materials, which the DXF writer drops', async () => {
+  it('copies a new overlay to DXF: the default materials are not a loss', async () => {
+    writeFileSync(
+      join(dir, 'two.json'),
+      JSON.stringify({
+        layers: [{ name: 'WET-AXIS', color: 3 }],
+        entities: [
+          { kind: 'line', layer: 'WET-AXIS', from: [0, 0], to: [10, 0] },
+          { kind: 'text', at: [0, 2], height: 1, value: 'note' },
+        ],
+      }),
+    );
+    await ok('create', '--spec', 'two.json', '--out', 'two.dwg');
+    const doc = await ok('convert', 'two.dwg', '--out', 'two.dxf');
+    assert.equal(doc.format, 'DXF');
+    // The two entities and the paper layout's viewport.
+    assert.equal(doc.entities_kept, 3);
+    assert.match(
+      String(doc.warnings),
+      /default materials .* CAD programs make them again/,
+    );
+    const diff = await ok('diff', 'two.dwg', 'two.dxf');
+    assert.match(String(diff.summary), /^no differences/);
+  });
+
+  it("does not count AutoCAD's default materials with their records as materials of the drawing's own", async () => {
+    writeFileSync(
+      join(dir, 'tiles.dxf'),
+      dxfWithMaterials(['Global', 'ByLayer', 'ByBlock'], true),
+    );
+    // The records themselves are still unverified, in either format.
     const doc = await fails(
       'would_lose',
       'convert',
-      'plan.dwg',
+      'tiles.dxf',
       '--out',
-      'mat.dxf',
+      'tiles-copy.dxf',
     );
-    assert.match(String(doc.message), /MATERIAL \(in DXF\)/);
+    assert.match(String(doc.first), /XRECORD x18/);
+    assert.doesNotMatch(JSON.stringify(doc), /MATERIAL \(in DXF\)/);
+    const info = await ok('info', 'tiles.dxf');
+    assert.doesNotMatch(String(info.editable_reason), /MATERIAL/);
+  });
+
+  it('refuses a DXF copy of a drawing with a material of its own', async () => {
+    writeFileSync(
+      join(dir, 'defaults.dxf'),
+      dxfWithMaterials(['Global', 'ByLayer', 'ByBlock']),
+    );
+    await ok('convert', 'defaults.dxf', '--out', 'defaults-copy.dxf');
+    writeFileSync(
+      join(dir, 'brass.dxf'),
+      dxfWithMaterials(['Global', 'ByLayer', 'ByBlock', 'Brass-01']),
+    );
+    const doc = await fails(
+      'would_lose',
+      'convert',
+      'brass.dxf',
+      '--out',
+      'brass-copy.dxf',
+    );
+    assert.equal(doc.first, 'MATERIAL (in DXF) x1');
+    assert.equal(existsSync(join(dir, 'brass-copy.dxf')), false);
   });
 
   it('refuses a pre-2007 copy whose text its code page cannot carry', async () => {
@@ -555,6 +608,77 @@ describe('edit', () => {
     );
     assert.match(String(doc.message), /POLYLINE/);
     assert.equal(existsSync(join(dir, 'old-edit.dwg')), false);
+  });
+
+  for (const format of ['dwg', 'dxf'])
+    it(`changes a layer's colour, linetype and state, and no entity, as ${format.toUpperCase()}`, async () => {
+      const source = `wet-${format}.dwg`;
+      writeFileSync(
+        join(dir, 'wet.json'),
+        JSON.stringify({
+          linetypes: [{ name: 'DASHED', pattern: [5, -2] }],
+          layers: [
+            { name: 'WET-AXIS', color: 3 },
+            { name: 'DRY', color: 5 },
+          ],
+          entities: [
+            { kind: 'line', layer: 'WET-AXIS', from: [0, 0], to: [10, 0] },
+            { kind: 'line', layer: 'DRY', from: [0, 5], to: [10, 5] },
+          ],
+        }),
+      );
+      await ok('create', '--spec', 'wet.json', '--out', source);
+      const ops = `wet-${format}.json`;
+      writeFileSync(
+        join(dir, ops),
+        JSON.stringify({
+          ops: [
+            {
+              op: 'set_layer_props',
+              name: 'WET-AXIS',
+              color: 1,
+              linetype: 'DASHED',
+            },
+            { op: 'set_layer_props', name: 'DRY', on: false },
+          ],
+        }),
+      );
+      const out = `wet-red.${format}`;
+      const doc = await ok('edit', source, '--ops', ops, '--out', out);
+      assert.equal(doc.layers_changed, 2);
+      assert.equal(doc.entities_kept, 3);
+      assert.equal(doc.entities_changed, 0);
+      const layers = new Map(
+        rowsOf(await ok('layers', out, '--full'), 'layers').map((r) => [
+          r.name,
+          r,
+        ]),
+      );
+      assert.equal(layers.get('WET-AXIS')?.color, 1);
+      assert.equal(layers.get('WET-AXIS')?.linetype, 'DASHED');
+      assert.equal(layers.get('DRY')?.color, 5);
+      assert.match(String(layers.get('DRY')?.state), /off/);
+      const diff = await ok('diff', source, out);
+      assert.match(String(diff.summary), /^no differences/);
+    });
+
+  it('refuses a layer change for a layer the drawing does not hold', async () => {
+    writeFileSync(
+      join(dir, 'ghost.json'),
+      JSON.stringify({
+        ops: [{ op: 'set_layer_props', name: 'NO-SUCH-LAYER', color: 1 }],
+      }),
+    );
+    await fails(
+      'unknown_layer',
+      'edit',
+      'plan.dwg',
+      '--ops',
+      'ghost.json',
+      '--out',
+      'ghost.dwg',
+    );
+    assert.equal(existsSync(join(dir, 'ghost.dwg')), false);
   });
 
   it('refuses handles the drawing does not hold, and handles inside blocks', async () => {

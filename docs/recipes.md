@@ -35,6 +35,12 @@ cad-axi measure plan.dwg --layer SAN --layer RAIN
 
 `length_mode` reports plan (XY) by default. Use `--3d` when the task calls for sloped lengths or vertical rises. `z_span` gives the elevation spread in drawing units, and `z_dominant_entities` counts entities whose own Z span is more than ten times their XY length.
 
+To split each layer or group by colour or linetype, add `--by color` or `--by linetype`. Each row is then named `<layer or group> · <colour number or linetype>`:
+
+```sh
+cad-axi measure plan.dwg --by color --layer SAN --layer RAIN
+```
+
 ## Leave the legend out
 
 The legend often holds sample lines on pipe layers. Measure only the plan's area:
@@ -147,6 +153,23 @@ with `ops.json`, naming the handle `query` printed:
 ```
 
 An edit is refused with `would_lose` when the drawing holds anything the writer is not verified to keep; then use the overlay. Every written drawing is a draft: open it in your CAD program and run AUDIT before relying on it.
+
+## Change a layer's colour, linetype or state
+
+```sh
+cad-axi edit plan.dwg --ops layer.json --out plan-layer.dwg
+cad-axi layers plan-layer.dwg --full
+```
+
+with `layer.json`, naming a layer `layers` printed:
+
+```json
+{ "ops": [
+  { "op": "set_layer_props", "name": "SAN", "color": 1, "on": true }
+] }
+```
+
+`set_layer_props` changes the layer itself: its colour (1 to 255), its linetype (one the drawing defines) or whether it is on. Give at least one of them. No entity changes; those drawn in the layer's colour show the new one. `set_layer` is different: it moves one entity to another layer. An unknown layer name is refused with `unknown_layer`.
 
 ## Another version or format
 
