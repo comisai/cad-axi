@@ -21,6 +21,13 @@ import type { Drawing } from '../model/drawing.ts';
 // extended data. Hatches and splines are proved in DWG only: the DXF reader
 // drops a hatch's style and adds a seed point, and drops a spline's knot
 // parametrization, so a DXF copy or a DXF source of them is refused.
+//
+// Visual styles, xrecords, raster images with their definitions, reactors
+// and raster variables, and draw-order tables are read in full too (a digest
+// of each object's content, by handle) and carried between DWG files: the
+// DXF writer leaves visual styles and most xrecords out and changes image
+// definitions, so they are DWG only as well. A visual style keeps its
+// content only within one version, or between 2013 and later versions.
 
 /** Entity kinds the write matrix carries without loss. */
 export const VERIFIED_KINDS: ReadonlySet<string> = new Set([
@@ -40,25 +47,35 @@ export const VERIFIED_KINDS: ReadonlySet<string> = new Set([
   'HATCH',
   'SPLINE',
   'DIMENSION',
+  'IMAGE',
 ]);
 
 /** Verified kinds that DXF does not carry through the engine's reader. */
-export const DWG_ONLY_KINDS: ReadonlySet<string> = new Set(['HATCH', 'SPLINE']);
+export const DWG_ONLY_KINDS: ReadonlySet<string> = new Set([
+  'HATCH',
+  'SPLINE',
+  'IMAGE',
+]);
 
 /**
  * Classes whose objects the writer models itself: those it writes into every
- * new drawing. Visual styles and xrecords from AutoCAD's files were lost in
- * the matrix, and stay off.
+ * new drawing, and those whose content the engine reads and the verify step
+ * compares object by object.
  */
 export const VERIFIED_CLASSES: ReadonlySet<string> = new Set([
   'ACDBDICTIONARYWDFLT',
   'ACDBPLACEHOLDER',
   'DICTIONARYVAR',
+  'IMAGEDEF',
+  'IMAGEDEF_REACTOR',
   'LAYOUT',
   'MATERIAL',
   'MLEADERSTYLE',
+  'RASTERVARIABLES',
   'SCALE',
+  'SORTENTSTABLE',
   'TABLESTYLE',
+  'VISUALSTYLE',
 ]);
 
 /** Non-graphical object types the writer models itself. */
@@ -73,12 +90,62 @@ export const VERIFIED_OBJECTS: ReadonlySet<string> = new Set([
   'MLINESTYLE',
   'SCALE',
   'TABLESTYLE',
+  'IMAGEDEF',
+  'RASTERVARIABLES',
+  'SORTENTSTABLE',
+  'VISUALSTYLE',
+  'XRECORD',
 ]);
+
+/** Verified object types that DXF does not carry through the engine. */
+export const DWG_ONLY_OBJECTS: ReadonlySet<string> = new Set([
+  'IMAGEDEF',
+  'RASTERVARIABLES',
+  'SORTENTSTABLE',
+  'VISUALSTYLE',
+  'XRECORD',
+]);
+
+/**
+ * Whether a visual style keeps its content from one DWG version to another:
+ * within one version, or between 2013 and later (measured on AutoCAD's
+ * sample drawings, docs/write-matrix.md).
+ */
+export function keepsVisualStyles(from: string, to: string): boolean {
+  return from === to || (from >= 'AC1027' && to >= 'AC1027');
+}
 
 export interface Loss {
   name: string;
   count: number;
   what: 'entity' | 'class' | 'object';
+  /** An object type the CAD library does not know: no copy can keep it. */
+  unknown?: true;
+}
+
+/**
+ * What the object types the library does not know are, in plain words. Sheets
+ * exported from building models and drawings saved by AutoCAD hold these.
+ */
+const PLAIN: Record<string, string> = {
+  SUN: 'sun settings',
+  ACDBSECTIONVIEWSTYLE: 'section view styles',
+  ACDBDETAILVIEWSTYLE: 'detail view styles',
+};
+
+/** The unknown object types of a list, named in plain words, grouped. */
+export function unknownTypes(list: readonly Loss[]): string {
+  const groups = new Map<string, string[]>();
+  for (const l of list) {
+    if (!l.unknown) continue;
+    const what =
+      PLAIN[l.name] ??
+      (/^AST/.test(l.name) ? 'Advance Steel records' : `${l.name} records`);
+    groups.set(what, [...(groups.get(what) ?? []), l.name]);
+  }
+  return [...groups]
+    .map(([what, names]) => `${what} (${names.join(', ')})`)
+    .join(', ');
 }
 
 export interface Preflight {
@@ -110,7 +177,7 @@ function splinesLosingFit(d: Drawing): number {
 
 /** How a message names what only a DXF copy drops. */
 export function dxfDrops(list: readonly Loss[]): string {
-  const what = list.every((l) => l.what === 'object')
+  const what = list.every((l) => l.name.startsWith('MATERIAL'))
     ? 'drop its own materials'
     : 'not keep';
   return `${what}: ${list
@@ -162,12 +229,49 @@ export function preflight(
       });
   }
   // An entity class is judged by its entities' kind above.
+  // A class whose objects the library read as unknown, or an unknown object
+  // found in a dictionary, is a type no copy can keep.
+  const unknownNames = new Set([
+    ...d.classes.filter((c) => !c.entity && c.unknown > 0).map((c) => c.name),
+    ...d.objects.filter((o) => o.unknown).map((o) => o.name),
+  ]);
+  const flag = (name: string) =>
+    unknownNames.has(name) ? { unknown: true as const } : {};
   for (const c of d.classes)
     if (c.instances > 0 && !c.entity && !VERIFIED_CLASSES.has(c.name))
-      losses.push({ name: c.name, count: c.instances, what: 'class' });
+      losses.push({
+        name: c.name,
+        count: c.instances,
+        what: 'class',
+        ...flag(c.name),
+      });
   for (const o of d.objects)
     if (o.unknown || !VERIFIED_OBJECTS.has(o.name))
-      losses.push({ name: o.name, count: o.count, what: 'object' });
+      losses.push({
+        name: o.name,
+        count: o.count,
+        what: 'object',
+        ...flag(o.name),
+      });
+    else if (DWG_ONLY_OBJECTS.has(o.name) && o.count > 0) {
+      const loss: Loss = {
+        name: `${o.name} (in DXF)`,
+        count: o.count,
+        what: 'object',
+      };
+      if (fromDxf) losses.push(loss);
+      else if (format === 'dxf') dxfOnly.push(loss);
+      else if (
+        o.name === 'VISUALSTYLE' &&
+        version &&
+        !keepsVisualStyles(d.header.version, version)
+      )
+        losses.push({
+          name: 'VISUALSTYLE (in another version)',
+          count: o.count,
+          what: 'object',
+        });
+    }
   const seen = new Set<string>();
   const unique = losses.filter((l) => {
     const k = l.name;
@@ -189,19 +293,30 @@ export function preflight(
       .slice(0, 4)
       .map((l) => `${l.name} (${l.count})`)
       .join(', ')}${list.length > 4 ? ', …' : ''}`;
+  // Object types the library does not know are named in plain words first:
+  // no version or format of the copy keeps them.
+  const unknown = unique.filter((l) => l.unknown);
+  const other = unique.filter((l) => !l.unknown);
   const why = [
-    ...(unique.length
+    ...(unknown.length
       ? [
-          `it holds ${unique.length} kind${unique.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(unique)}`,
+          `it holds objects the CAD library cannot read, which no copy can keep: ${unknownTypes(unknown)}`,
+        ]
+      : []),
+    ...(other.length
+      ? [
+          `it holds ${unknown.length ? `${other.length} other` : other.length} kind${other.length === 1 ? '' : 's'} the writer is not verified to keep: ${named(other)}`,
         ]
       : []),
     ...(dxfOnly.length
       ? [`a DXF copy would ${unique.length ? 'also ' : ''}${dxfDrops(dxfOnly)}`]
       : []),
   ].join('; ');
-  const advice = unique.length
-    ? 'draw changes as an overlay with `create --like`'
-    : 'write a DWG instead';
+  const advice = unknown.length
+    ? 'draw the changes as an overlay with `create --like <file>`, written as DWG, or as DXF with `--out <name>.dxf`'
+    : unique.length
+      ? 'draw changes as an overlay with `create --like`'
+      : 'write a DWG instead';
   return {
     editable: false,
     reason: `${why}; ${advice}`,

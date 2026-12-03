@@ -333,7 +333,7 @@ describe('pictures and comparing', () => {
 
   it('version: package, engine and the pinned ACadSharp', async () => {
     const doc = await ok('version');
-    assert.equal(doc.acadsharp, '3.8.35');
+    assert.equal(doc.acadsharp, '3.8.67');
     assert.equal(doc.protocol, 1);
     const pkg = JSON.parse(
       readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),

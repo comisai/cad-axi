@@ -156,6 +156,27 @@ export interface DxfDrawing {
   xrefs?: Array<{ name: string; path: string; units?: number }>;
   model: Ent[];
   paper?: Ent[];
+  /** What the entity kinds above do not cover, written as group codes. */
+  raw?: DxfRaw;
+}
+
+export type DxfPair = [number, string | number];
+
+/**
+ * Objects and entities written as group codes, with fixed handles from A000
+ * up. `$ROOT`, `$MODEL` and `$PAPER` stand for the root dictionary and the
+ * two layout block records.
+ */
+export interface DxfRaw {
+  /** Entries added to the root dictionary: name and handle. */
+  root: Array<[string, string]>;
+  /** The extension dictionary of the model space block record. */
+  modelXdict?: string;
+  /** The CLASSES section's content, for object types it must declare. */
+  classes?: DxfPair[];
+  model?: DxfPair[];
+  paper?: DxfPair[];
+  objects: DxfPair[];
 }
 
 class Out {
@@ -306,9 +327,10 @@ export function writeDxf(d: DxfDrawing): Buffer {
   o.g(5, 'FFFF');
   o.g(0, 'ENDSEC');
 
-  // CLASSES (none needed)
+  // CLASSES (only those a raw object needs)
   o.g(0, 'SECTION');
   o.g(2, 'CLASSES');
+  for (const [code, value] of d.raw?.classes ?? []) o.g(code, value);
   o.g(0, 'ENDSEC');
 
   // TABLES
@@ -408,6 +430,11 @@ export function writeDxf(d: DxfDrawing): Buffer {
         tables.BLOCK_RECORD as string,
         record[name],
       );
+      if (name === '*Model_Space' && d.raw?.modelXdict) {
+        o.g(102, '{ACAD_XDICTIONARY');
+        o.g(360, d.raw.modelXdict);
+        o.g(102, '}');
+      }
       o.g(2, name);
       if (name === '*Model_Space') o.g(340, modelLayout);
       if (name === '*Paper_Space') o.g(340, paperLayout);
@@ -464,8 +491,23 @@ export function writeDxf(d: DxfDrawing): Buffer {
   o.g(2, 'ENTITIES');
   for (const e of d.model)
     entity(o, e, record['*Model_Space'] as string, false);
+  const raw = (pairs: DxfPair[] | undefined) => {
+    for (const [code, value] of pairs ?? [])
+      o.g(
+        code,
+        value === '$ROOT'
+          ? root
+          : value === '$MODEL'
+            ? (record['*Model_Space'] as string)
+            : value === '$PAPER'
+              ? (record['*Paper_Space'] as string)
+              : value,
+      );
+  };
+  raw(d.raw?.model);
   for (const e of d.paper ?? [])
     entity(o, e, record['*Paper_Space'] as string, true);
+  raw(d.raw?.paper);
   o.g(0, 'ENDSEC');
 
   // OBJECTS: the root dictionary, groups and the two layouts.
@@ -480,6 +522,10 @@ export function writeDxf(d: DxfDrawing): Buffer {
   o.g(350, groupDict);
   o.g(3, 'ACAD_LAYOUT');
   o.g(350, layoutDict);
+  for (const [name, handle] of d.raw?.root ?? []) {
+    o.g(3, name);
+    o.g(350, handle);
+  }
   o.g(0, 'DICTIONARY');
   o.g(5, groupDict);
   o.g(330, root);
@@ -557,6 +603,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
   };
   layout(modelLayout, 'Model', 0, record['*Model_Space'] as string);
   layout(paperLayout, 'Sheet', 1, record['*Paper_Space'] as string);
+  raw(d.raw?.objects);
   o.g(0, 'ENDSEC');
   o.g(0, 'EOF');
   return Buffer.from(o.text(), 'latin1');

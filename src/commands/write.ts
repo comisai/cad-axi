@@ -17,7 +17,7 @@ import { AxiError, usage } from '../errors.ts';
 import type { Drawing } from '../model/drawing.ts';
 import { INSUNITS } from '../model/units.ts';
 import { recordOutput } from '../output/views.ts';
-import { preflight } from '../write/preflight.ts';
+import { preflight, unknownTypes } from '../write/preflight.ts';
 import {
   checkOps,
   checkSpec,
@@ -370,6 +370,9 @@ function refuse(d: Drawing, format: 'dwg' | 'dxf', version: string): void {
       first: named(first),
       ...(pf.losses.length && pf.dxfOnly.length
         ? { dxf_only: named(pf.dxfOnly) }
+        : {}),
+      ...(pf.losses.some((l) => l.unknown)
+        ? { unknown_types: unknownTypes(pf.losses) }
         : {}),
     },
   );

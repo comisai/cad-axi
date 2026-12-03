@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed output that callers read
+
+- `editable` can now be `yes` for a DWG with visual styles, xrecords, images and draw order. `editable_reason` and `would_lose` name object types the CAD library cannot read first, in plain words, and `would_lose` adds `unknown_types`. Class records count those objects in `unknown`. The verify step can fail `verify_failed` with `objects` for a changed visual style, xrecord, image object or draw-order table.
+
+### All changes
+
+- `edit` and `convert` keep visual styles, xrecords (the extra records exporters and AutoCAD hang in dictionaries and on entities), raster images with their definitions, reactors and raster variables, and draw-order tables, so a DWG that holds them is no longer refused for them. The engine reads the content of each such object, and the check after a write compares every one, by handle, with the source: a write that changes or drops one fails `verify_failed`, with `objects`. An image's definition path is part of that content; it is never opened. A deleted entity takes its own records and its draw-order place with it. `move` now moves an image.
+- They are carried between DWG files only: a DXF copy or a DXF source of them is refused with `would_lose`, as `VISUALSTYLE (in DXF)`, `XRECORD (in DXF)`, `IMAGE (in DXF)` and so on. A visual style keeps its content only within one version or between 2013 and 2018, so a copy to 2010 or earlier of a drawing that holds visual styles is refused as `VISUALSTYLE (in another version)`.
+- The engine is built on ACadSharp 3.8.67 (was 3.8.35), whose DWG writer writes visual styles.
+- Objects of a type the CAD library does not know, such as sun settings, section and detail view styles, or Advance Steel records, are still not carried: the library reads them without their data and does not write them. A drawing that holds them is still refused with `would_lose`, but `editable_reason` and the error now name them first, in plain words (`sun settings (SUN)`, `Advance Steel records (ASTCOUNTER, ASTDWGID)`), say that no copy can keep them, and point to the overlay, written as DWG or, with `--out <name>.dxf`, as DXF. The error adds `unknown_types`. The engine counts such objects even where no dictionary holds them, as with a sun, in its class records' `unknown`.
+
 ## 0.2.3
 
 Not run for this release: the live test on real drawings for the release commit, and opening written files in AutoCAD or DWG TrueView with AUDIT ([releasing](docs/releasing.md)). Neither was available.

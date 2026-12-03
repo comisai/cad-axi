@@ -230,8 +230,8 @@ internal static class Writer
     private static void SetTime(CadDocument doc, JsonElement root)
     {
         // Fixed header times, so the same specification gives the same
-        // content. FingerPrintGuid and VersionGuid are read-only in ACadSharp
-        // 3.8.35, so DWG bytes still differ in those two fields.
+        // content. FingerPrintGuid and VersionGuid are read-only in ACadSharp,
+        // so DWG bytes still differ in those two fields.
         if (Str(root, "time") is not { } text) return;
         var t = DateTime.Parse(text, CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);

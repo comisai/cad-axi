@@ -265,6 +265,11 @@ internal static class Entities
                 Json.Value(w, image.Size.Y);
                 w.WriteEndArray();
                 w.WriteBoolean("path_present", !string.IsNullOrEmpty(image.Definition?.FileName));
+                if (unitEvidenceOnly) break;
+                // The definition it shows, and a digest of the rest: clip,
+                // display flags, brightness, contrast and fade.
+                w.WriteString("imagedef", image.Definition?.Handle.ToString("X") ?? "");
+                w.WriteString("sig", Objects.Digest(image, typeof(Entity), ImagePlaced));
                 break;
             case Viewport vp:
                 // Unit evidence reads every viewport too, so `info` can say
@@ -296,6 +301,8 @@ internal static class Entities
                     Json.Point(w, "target", vp.ViewTarget, lenient: true);
                 if (vp.ViewDirection.X != 0 || vp.ViewDirection.Y != 0 || vp.ViewDirection.Z != 1)
                     Json.Point(w, "view_dir", vp.ViewDirection, lenient: true);
+                if (!unitEvidenceOnly && vp.VisualStyle is { } shown)
+                    w.WriteString("vstyle", shown.Handle.ToString("X"));
                 break;
         }
     }
@@ -529,6 +536,12 @@ internal static class Entities
         }
         if (any) w.WriteString("xd", Digest(b.ToString()));
     }
+
+    // What an image record carries itself, and what `move` changes.
+    private static readonly HashSet<string> ImagePlaced = new(StringComparer.Ordinal)
+    {
+        "InsertPoint", "UVector", "VVector", "Size", "Definition",
+    };
 
     private static void Nums(StringBuilder b, params double[] values)
     {

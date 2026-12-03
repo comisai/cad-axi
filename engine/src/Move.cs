@@ -4,7 +4,7 @@ using CSMath;
 namespace CadAxi.Engine;
 
 // `move`: the positions of an entity shifted by a world offset, and nothing
-// else. This is written out kind by kind because ACadSharp 3.8.35's own
+// else. This is written out kind by kind because ACadSharp's own
 // translation also shifts directions and lengths (spline tangents, hatch
 // pattern lines and curved boundaries, viewport size), leaves a text's
 // alignment point behind, and ignores a flipped normal.
@@ -71,6 +71,11 @@ internal static class Move
                 break;
             case Hatch h:
                 Hatch(h, by);
+                break;
+            case RasterImage image:
+                // An image is placed by its corner in world coordinates; its
+                // clip is in pixels, so it moves with the picture.
+                image.InsertPoint += by;
                 break;
             default:
                 throw new EngineError("invalid_spec");

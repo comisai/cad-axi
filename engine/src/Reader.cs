@@ -30,6 +30,20 @@ internal static class Reader
         public readonly List<(string Level, string Text, int Count)> List = [];
         public int More;
 
+        // Objects of a type the library does not know, by DXF name. They are
+        // in no dictionary the engine can walk (a sun hangs on a viewport),
+        // so the reader's own message is what counts them.
+        public readonly Dictionary<string, long> Unlisted = new(StringComparer.Ordinal);
+
+        private static readonly System.Text.RegularExpressions.Regex UnlistedObject = new(
+            "^Unlisted object with DXF name (\\S+) has been read as an UnknownNonGraphicalObject$");
+
+        public void CountUnlisted(string text)
+        {
+            if (UnlistedObject.Match(text) is { Success: true } m)
+                Unlisted[m.Groups[1].Value] = Unlisted.GetValueOrDefault(m.Groups[1].Value) + 1;
+        }
+
         private static readonly char[] Separators = ['/', '\\'];
 
         // A path in a message keeps only its last name: no folder leaves the
@@ -72,7 +86,12 @@ internal static class Reader
         void Note(object? sender, NotificationEventArgs n)
         {
             if (n.NotificationType == NotificationType.Error) { e++; notes?.Add("error", n.Message ?? ""); }
-            else if (n.NotificationType == NotificationType.Warning) { w++; notes?.Add("warning", n.Message ?? ""); }
+            else if (n.NotificationType == NotificationType.Warning)
+            {
+                w++;
+                notes?.Add("warning", n.Message ?? "");
+                notes?.CountUnlisted(n.Message ?? "");
+            }
         }
 
         CadDocument doc;
@@ -101,7 +120,7 @@ internal static class Reader
         var doc = Open(o, out var kind, out var codepageAssumed, out var errors, out var warnings, notes);
         Census census;
         // A model that cannot be walked is a damaged file, not an engine fault.
-        try { census = Emit(rec, doc, kind, codepageAssumed, o.File!, o.Entities, o.UnitEvidence); }
+        try { census = Emit(rec, doc, kind, codepageAssumed, o.File!, o.Entities, o.UnitEvidence, notes.Unlisted); }
         catch (EngineError) { throw; }
         catch (OutOfMemoryException) { throw new EngineError("too_large"); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
@@ -125,7 +144,8 @@ internal static class Reader
     }
 
     private static Census Emit(
-        Records rec, CadDocument doc, string kind, bool codepageAssumed, string file, bool entities, bool unitEvidence)
+        Records rec, CadDocument doc, string kind, bool codepageAssumed, string file, bool entities, bool unitEvidence,
+        IReadOnlyDictionary<string, long> unlisted)
     {
         // First pass: counts by layer and by block, and the kinds.
         var byLayer = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -279,6 +299,7 @@ internal static class Reader
                         Entities.Write(rec, e, block.Name, unitEvidenceOnly: !entities);
             }
         }
+        if (entities) Objects.Write(rec, doc);
 
         foreach (var (name, count) in kinds)
             rec.Write("kind", w => { w.WriteString("name", name); w.WriteNumber("count", count); });
@@ -292,7 +313,9 @@ internal static class Reader
                 w.WriteString("app", c.ApplicationName ?? "");
                 w.WriteNumber("instances", c.InstanceCount);
                 w.WriteBoolean("entity", c.IsAnEntity);
-                w.WriteNumber("unknown", unknownByClass.GetValueOrDefault(c.DxfName ?? ""));
+                // Unknown entities of this class, or objects of it the library does not know.
+                w.WriteNumber("unknown", unknownByClass.GetValueOrDefault(c.DxfName ?? "")
+                    + unlisted.GetValueOrDefault(c.DxfName ?? ""));
             });
         }
 

@@ -23,7 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ACadSharp" Version="[3.8.35]" />
+    <PackageReference Include="ACadSharp" Version="[3.8.67]" />
     <!-- ACadSharp creates table entries by reflection. Without this root a
          trimmed build fails at the first new CadDocument. -->
     <TrimmerRootAssembly Include="ACadSharp" />
