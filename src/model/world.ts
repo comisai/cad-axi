@@ -1,6 +1,6 @@
 // A space's entities in world coordinates, with block inserts opened: each
-// entity inside a block is visited once per insert, through nested blocks to
-// a depth of 16, with the layer, colour and linetype AutoCAD would draw it
+// entity inside a block is visited once per insert (an array insert once per
+// column and row), through nested blocks to a depth of 16, with the layer, colour and linetype AutoCAD would draw it
 // with (layer 0 and "by block" take the insert's).
 
 import { AxiError } from '../errors.ts';
@@ -31,6 +31,11 @@ export interface WorldItem {
 export interface WalkOptions {
   /** Set false to visit only the entities stored directly in the spaces. */
   inserts?: boolean;
+  /**
+   * Visit only block inserts, to count them. Inside a block, one that is not
+   * shown (an item taken out of an array, a hidden state) is left out.
+   */
+  references?: boolean;
   /** Open the drawing blocks of dimensions too (for pictures). */
   dimensions?: boolean;
 }
@@ -51,6 +56,17 @@ export function* walk(
     return l ? !l.on || l.frozen : false;
   };
   const frozen = (name: string) => layers.get(name)?.frozen === true;
+  const kept = new Map<string, readonly Entity[]>();
+  const childrenOf = (name: string): readonly Entity[] => {
+    const all = d.byOwner.get(name) ?? [];
+    if (!options.references) return all;
+    let found = kept.get(name);
+    if (!found) {
+      found = all.filter((e) => e.kind === 'INSERT' && !e.invisible);
+      kept.set(name, found);
+    }
+    return found;
+  };
 
   function* inside(
     list: readonly Entity[],
@@ -104,7 +120,7 @@ export function* walk(
         stack.has(name)
       )
         continue;
-      const children = d.byOwner.get(name) ?? [];
+      const children = childrenOf(name);
       if (!children.length) continue;
       const next = new Set(stack).add(name);
       const own = {
@@ -134,9 +150,10 @@ export function* walk(
     }
   }
 
-  for (const owner of owners)
+  for (const owner of owners) {
+    const own = d.byOwner.get(owner) ?? [];
     yield* inside(
-      d.byOwner.get(owner) ?? [],
+      options.references ? own.filter((e) => e.kind === 'INSERT') : own,
       IDENTITY,
       null,
       0,
@@ -144,4 +161,5 @@ export function* walk(
       null,
       new Set([owner]),
     );
+  }
 }

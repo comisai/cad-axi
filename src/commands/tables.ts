@@ -3,10 +3,17 @@
 import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import {
+  arraySize,
+  type Instance,
+  instanceCount,
+  placer,
+} from '../model/arrays.ts';
+import {
   type Drawing,
   type Entity,
   layoutOf,
   type P3,
+  spaceBlocks,
 } from '../model/drawing.ts';
 import { familiesOf, VIEW_SUPPORT } from '../model/families.ts';
 import {
@@ -23,7 +30,7 @@ import { collectTexts, type TextItem } from '../model/texts.ts';
 import { insertScale } from '../model/unit-evidence.ts';
 import { metres, unitsOf } from '../model/units.ts';
 import { boxText, type ViewportView, viewportsOf } from '../model/viewports.ts';
-import { walk } from '../model/world.ts';
+import { type WorldItem, walk } from '../model/world.ts';
 import { countLine, listOutput, plural, type Row } from '../output/views.ts';
 import {
   CURVES,
@@ -148,6 +155,24 @@ export async function layers(input: CommandInput): Promise<string> {
   });
 }
 
+const IN_MODEL =
+  'inserts: references stored anywhere, block definitions included, an array as columns x rows. in_model: how many model space shows, through arrays and nested blocks';
+const NOT_PLACED =
+  'in_model is not given: the drawing opens into more nested inserts than this tool reads at once';
+
+/** How often each block shows in model space, or null when too many to read. */
+function placedInModel(d: Drawing): Map<string, number> | null {
+  const out = new Map<string, number>();
+  try {
+    for (const { e } of walk(d, spaceBlocks(d, 'model'), { references: true }))
+      if (e.block) out.set(e.block, (out.get(e.block) ?? 0) + instanceCount(e));
+  } catch (error) {
+    if (error instanceof AxiError && error.code === 'too_large') return null;
+    throw error;
+  }
+  return out;
+}
+
 export async function blocks(input: CommandInput): Promise<string> {
   const by = str(input.values, 'by');
   if (by !== undefined && by !== 'family')
@@ -156,7 +181,8 @@ export async function blocks(input: CommandInput): Promise<string> {
   const inserts = new Map<string, number>();
   for (const e of d.entities)
     if (e.kind === 'INSERT' && e.block)
-      inserts.set(e.block, (inserts.get(e.block) ?? 0) + 1);
+      inserts.set(e.block, (inserts.get(e.block) ?? 0) + instanceCount(e));
+  const placed = placedInModel(d);
   const withAll = input.values.all === true;
   const match = str(input.values, 'match')?.toLowerCase();
   const rows = [...d.blocks.values()]
@@ -172,6 +198,7 @@ export async function blocks(input: CommandInput): Promise<string> {
           ? 'anonymous'
           : 'block',
       inserts: inserts.get(b.name) ?? 0,
+      in_model: placed ? (placed.get(b.name) ?? 0) : null,
       entities: b.entities,
       attributes: b.attributes.join(', ') || null,
       ...(b.external ? referenceFields(path, b) : {}),
@@ -182,17 +209,22 @@ export async function blocks(input: CommandInput): Promise<string> {
   if (by) return familyOutput(input, rows, limit, full);
   const shown = full ? rows : rows.slice(0, limit);
   const saved = save(input.io, str(input.values, 'save'), { blocks: rows });
+  const differs = rows.some((r) => r.in_model !== r.inserts);
   return listOutput({
     key: 'blocks',
     summary: rows.length
       ? `${shown.length} of ${rows.length} blocks`
       : '0 blocks',
-    head: saved ? { saved } : {},
+    head: {
+      ...(differs ? { counted: placed ? IN_MODEL : NOT_PLACED } : {}),
+      ...(saved ? { saved } : {}),
+    },
     rows: shown,
     columns: [
       'name',
       'kind',
       'inserts',
+      ...(differs ? ['in_model'] : []),
       'entities',
       'attributes',
       ...(full && shown.some((row) => 'file' in row)
@@ -475,6 +507,12 @@ function detail(
   return null;
 }
 
+/** The size of an array insert, in words. */
+function arrayText(e: Entity): string {
+  const { columns, rows } = arraySize(e);
+  return `array ${columns} x ${rows} (columns x rows)`;
+}
+
 function insideBox(p: readonly number[] | undefined, box: Box): boolean {
   const [x, y] = p ?? [];
   return (
@@ -490,14 +528,23 @@ function insideBox(p: readonly number[] | undefined, box: Box): boolean {
 /** `blocks --by family`: names grouped by family, with inserts per view. */
 function familyOutput(
   input: CommandInput,
-  blockRows: ReadonlyArray<{ name: string; inserts: number }>,
+  blockRows: ReadonlyArray<{
+    name: string;
+    inserts: number;
+    in_model: number | null;
+  }>,
   limit: number,
   full: boolean,
 ): string {
   const named = familiesOf(blockRows.map((b) => b.name));
   const families = new Map<
     string,
-    { names: string[]; views: Map<string, number>; inserts: number }
+    {
+      names: string[];
+      views: Map<string, number>;
+      inserts: number;
+      in_model: number | null;
+    }
   >();
   const views = new Map<string, { blocks: number; inserts: number }>();
   for (const b of blockRows) {
@@ -509,10 +556,15 @@ function familyOutput(
       names: [],
       views: new Map<string, number>(),
       inserts: 0,
+      in_model: 0,
     };
     families.set(family, f);
     f.names.push(b.name);
     f.inserts += b.inserts;
+    f.in_model =
+      f.in_model === null || b.in_model === null
+        ? null
+        : f.in_model + b.in_model;
     if (view === null) continue;
     f.views.set(view, (f.views.get(view) ?? 0) + b.inserts);
     const v = views.get(view) ?? { blocks: 0, inserts: 0 };
@@ -531,6 +583,7 @@ function familyOutput(
         : null,
       view_inserts: perView.length ? Object.fromEntries(perView) : null,
       inserts: f.inserts,
+      in_model: f.in_model,
       blocks: f.names.length,
       names: f.names,
     };
@@ -547,15 +600,27 @@ function familyOutput(
       views: view_inserts,
     })),
   });
+  const differs = rows.some((r) => r.in_model !== r.inserts);
   return listOutput({
     key: 'families',
     summary: `${countLine(shown.length, rows.length, 'family', 'families')} from ${plural(blockRows.length, 'block')}, ${plural(viewRows.length, 'view')}`,
-    head: { views: viewRows, ...(saved ? { saved } : {}) },
+    head: {
+      views: viewRows,
+      ...(differs
+        ? {
+            counted: blockRows.some((b) => b.in_model === null)
+              ? NOT_PLACED
+              : IN_MODEL,
+          }
+        : {}),
+      ...(saved ? { saved } : {}),
+    },
     rows: shown.map((r) => ({ ...r, names: r.names.join('; ') })),
     columns: [
       'family',
       'views',
       'inserts',
+      ...(differs ? ['in_model'] : []),
       'blocks',
       ...(full ? ['names'] : []),
     ],
@@ -567,6 +632,9 @@ function familyOutput(
     narrower: '--match or --limit',
   });
 }
+
+/** Places listed for one array insert in `query`; a larger one gives none. */
+const MAX_LISTED_POINTS = 10_000;
 
 // Count mode can return a row for every block and region pair, even for an empty drawing.
 const MAX_BLOCK_COUNTS = 100_000;
@@ -630,12 +698,35 @@ export async function query(input: CommandInput): Promise<string> {
     ? (regions.length ? regions : [{ region: null, box: null }]).map((r) => ({
         ...r,
         counts: new Map<string, number>(),
+        nested: new Map<string, number>(),
       }))
     : [];
   const missingHandles = new Set(handles);
   const rows: Array<Row & { scale?: P3 | string | undefined }> = [];
   const views = new Map(viewportsOf(d).map((v) => [v.e, v]));
   const spatial = input.values['3d'] === true;
+  const instancesOf = placer();
+  /** Add an insert's instances, those inside each region, to its counts. */
+  const tally = (item: WorldItem, kind: 'counts' | 'nested'): boolean => {
+    const e = item.e;
+    const name = e.block as string;
+    const places = regions.length ? instancesOf(e, item.m) : null;
+    let found = false;
+    for (const region of countRegions) {
+      const box = region.box;
+      const n =
+        box && places
+          ? places.filter((p) => insideBox(p.at, box)).length
+          : instanceCount(e);
+      if (!n) continue;
+      region[kind].set(name, (region[kind].get(name) ?? 0) + n);
+      found = true;
+    }
+    return found;
+  };
+  let arrays = 0;
+  let listedInstances = 0;
+  let listedInserts = 0;
   for (const item of walk(d, owners, { inserts: false })) {
     const e = item.e;
     if (types.size && !types.has(e.kind)) continue;
@@ -648,22 +739,45 @@ export async function query(input: CommandInput): Promise<string> {
     if (handles.size && !handles.has(e.h)) continue;
     const p = anchor(e);
     if (count && e.block) {
-      for (const { box, counts } of countRegions) {
-        if (box && !insideBox(p, box)) continue;
-        counts.set(e.block, (counts.get(e.block) ?? 0) + 1);
-        missingHandles.delete(e.h);
-      }
+      if (tally(item, 'counts')) missingHandles.delete(e.h);
       continue;
     }
     const prims = CURVES.has(e.kind) ? worldPrims(item) : [];
+    // An array insert lies in a region when any of its instances does.
+    const array = e.kind === 'INSERT' && instanceCount(e) > 1;
+    let places: Instance[] | null = null;
+    // Without a region the places are only listed, and a large array's are
+    // left out rather than refused.
+    const listed =
+      (full || input.values.save) && instanceCount(e) <= MAX_LISTED_POINTS;
+    if (array && (regions.length || listed)) {
+      places = instancesOf(e);
+      if (regions.length)
+        places = places.filter((q) =>
+          regions.some(({ box }) => insideBox(q.at, box)),
+        );
+    }
     if (
       regions.length &&
-      !regions.some(
-        ({ box }) =>
-          insideBox(p, box) || prims.some((q) => lengthIn(q, box, true) > 0),
-      )
+      !(array
+        ? places?.length
+        : regions.some(
+            ({ box }) =>
+              insideBox(p, box) ||
+              prims.some((q) => lengthIn(q, box, true) > 0),
+          ))
     )
       continue;
+    const instances = array
+      ? regions.length
+        ? (places?.length ?? 0)
+        : instanceCount(e)
+      : 1;
+    if (e.kind === 'INSERT') {
+      listedInserts++;
+      listedInstances += instances;
+      if (array) arrays++;
+    }
     const length = prims.length
       ? prims.reduce((s, p) => s + primLength(p, spatial), 0)
       : null;
@@ -678,22 +792,38 @@ export async function query(input: CommandInput): Promise<string> {
           );
     const scale = e.kind === 'INSERT' ? insertScale(e) : undefined;
     const view = views.get(e);
+    const text = detail(
+      d,
+      e,
+      length,
+      z.z_span === undefined
+        ? ''
+        : `, Z span ${round(z.z_span, 3)}${z.z_dominant_entities ? ' (Z-dominant)' : ''}`,
+      scale,
+      view,
+    );
     rows.push({
       h: e.h,
       kind: e.kind,
       layer: e.layer,
       at: at(p),
-      detail: detail(
-        d,
-        e,
-        length,
-        z.z_span === undefined
-          ? ''
-          : `, Z span ${round(z.z_span, 3)}${z.z_dominant_entities ? ' (Z-dominant)' : ''}`,
-        scale,
-        view,
-      ),
+      detail: array
+        ? `${text}, ${arrayText(e)}${regions.length ? `, ${instances} in region` : ''}`
+        : text,
       ...(e.kind === 'INSERT' ? { block: e.block, scale } : {}),
+      ...(array
+        ? {
+            array: {
+              ...arraySize(e),
+              column_spacing: e.cs ?? 0,
+              row_spacing: e.rs ?? 0,
+            },
+            instances,
+            ...(places && places.length <= MAX_LISTED_POINTS
+              ? { points: places.map((q) => at(q.at)) }
+              : {}),
+          }
+        : {}),
       ...(view && !view.paperView
         ? {
             scale: view.scale,
@@ -710,35 +840,67 @@ export async function query(input: CommandInput): Promise<string> {
       'No entity of that space has that handle. Run `cad-axi query <file>` for handles.',
     );
   if (count) {
-    // Named blocks always get rows; a matched name only when it is inserted.
-    const totals = new Map<string, number>();
-    for (const { counts } of countRegions)
-      for (const [name, n] of counts)
-        totals.set(name, (totals.get(name) ?? 0) + n);
-    const matched = [...totals.keys()]
+    // Those inside other blocks. A handle names only what it points at.
+    if (!handles.size && (!types.size || types.has('INSERT')))
+      for (const item of walk(d, owners, { references: true }))
+        if (
+          item.depth > 0 &&
+          picked(item.e.block) &&
+          (!wanted.size || wanted.has(item.layer))
+        )
+          tally(item, 'nested');
+    // Named blocks always get rows; a matched name only when it is drawn.
+    const sum = (kind: 'counts' | 'nested') => {
+      const out = new Map<string, number>();
+      for (const region of countRegions)
+        for (const [name, n] of region[kind])
+          out.set(name, (out.get(name) ?? 0) + n);
+      return out;
+    };
+    const totals = sum('counts');
+    const inner = sum('nested');
+    const matched = [...new Set([...totals.keys(), ...inner.keys()])]
       .filter((name) => !blocks.has(name) && matching(name).length)
       .sort(
         (a, b) =>
-          (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || a.localeCompare(b),
+          (totals.get(b) ?? 0) - (totals.get(a) ?? 0) ||
+          (inner.get(b) ?? 0) - (inner.get(a) ?? 0) ||
+          a.localeCompare(b),
       );
     const names = [...blocks, ...matched];
-    const counts = countRegions.flatMap(({ region, counts }) =>
-      names.map((block) => ({
-        block,
-        region,
-        inserts: counts.get(block) ?? 0,
-      })),
+    const counts = countRegions.flatMap(({ region, counts, nested }) =>
+      names.map((block) => {
+        const inserts = counts.get(block) ?? 0;
+        const within = nested.get(block) ?? 0;
+        return {
+          block,
+          region,
+          inserts,
+          nested: within,
+          total: inserts + within,
+        };
+      }),
     );
     const matchCounts = matches.flatMap((match) =>
-      countRegions.map(({ region, counts }) => {
+      countRegions.map(({ region, counts, nested }) => {
         let inserts = 0;
         let blocks = 0;
+        let within = 0;
         for (const [name, n] of counts)
           if (n > 0 && matching(name).includes(match)) {
             inserts += n;
             blocks += 1;
           }
-        return { match, region, inserts, blocks };
+        for (const [name, n] of nested)
+          if (matching(name).includes(match)) within += n;
+        return {
+          match,
+          region,
+          inserts,
+          blocks,
+          nested: within,
+          total: inserts + within,
+        };
       }),
     );
     const shown = full ? counts : counts.slice(0, limit);
@@ -752,12 +914,18 @@ export async function query(input: CommandInput): Promise<string> {
       head: {
         space,
         ...(matches.length ? { match_counts: matchCounts } : {}),
+        ...(counts.some((r) => r.nested)
+          ? {
+              counted:
+                'total is inserts (stored in the space itself) plus nested (inside other blocks); report total for how many are drawn',
+            }
+          : {}),
         ...(saved ? { saved } : {}),
       },
       rows: shown,
-      columns: ['block', 'region', 'inserts'],
+      columns: ['block', 'region', 'inserts', 'nested', 'total'],
       help: [
-        'Run `cad-axi query <file> --block <name>` for individual inserts',
+        'Run `cad-axi query <file> --block <name>` for the inserts stored in the space',
         ...(matches.length
           ? [
               'Run `cad-axi blocks <file> --by family` to see how the matched names group by view',
@@ -778,6 +946,8 @@ export async function query(input: CommandInput): Promise<string> {
   if (full && shown.some((r) => 'vertices' in r)) columns.push('vertices');
   if (full && shown.some((r) => 'closed' in r))
     columns.push('closed', 'bulges', 'normal');
+  if (full && shown.some((r) => 'array' in r))
+    columns.push('instances', 'points');
   const length_mode = lengthMode(spatial);
   const saved = save(input.io, str(input.values, 'save'), {
     length_mode,
@@ -788,11 +958,22 @@ export async function query(input: CommandInput): Promise<string> {
     summary: rows.length
       ? `${shown.length} of ${rows.length} entities`
       : '0 entities match',
-    head: { space, length_mode, ...(saved ? { saved } : {}) },
+    head: {
+      space,
+      length_mode,
+      ...(arrays
+        ? {
+            instances: `${listedInstances} inserts in ${plural(listedInserts, 'entity', 'entities')}: an array insert is one row`,
+          }
+        : {}),
+      ...(saved ? { saved } : {}),
+    },
     rows: showInsertFields
-      ? shown.map((r) =>
-          Array.isArray(r.scale) ? { ...r, scale: r.scale.join(',') } : r,
-        )
+      ? shown.map((r) => ({
+          ...r,
+          ...(Array.isArray(r.scale) ? { scale: r.scale.join(',') } : {}),
+          ...(Array.isArray(r.points) ? { points: r.points.join('; ') } : {}),
+        }))
       : shown,
     columns,
     help: rows.length
