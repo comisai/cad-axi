@@ -30,30 +30,12 @@ for (const file of ['sheet.dxf', 'sheet.dwg']) {
       `match-${file}.json`,
     );
     assert.deepEqual(rowsOf(all, 'match_counts'), [
-      { match: 'drain - type a', inserts: 6, blocks: 3, nested: 0, total: 6 },
+      { match: 'drain - type a', inserts: 6, blocks: 3 },
     ]);
     assert.deepEqual(rowsOf(all, 'block_counts'), [
-      {
-        block: 'Drain - Type A-1001-PLAN',
-        region: null,
-        inserts: 3,
-        nested: 0,
-        total: 3,
-      },
-      {
-        block: 'Drain - Type A-V22-PLAN',
-        region: null,
-        inserts: 2,
-        nested: 0,
-        total: 2,
-      },
-      {
-        block: 'Drain - Type A-1001-SECTION',
-        region: null,
-        inserts: 1,
-        nested: 0,
-        total: 1,
-      },
+      { block: 'Drain - Type A-1001-PLAN', region: null, inserts: 3 },
+      { block: 'Drain - Type A-V22-PLAN', region: null, inserts: 2 },
+      { block: 'Drain - Type A-1001-SECTION', region: null, inserts: 1 },
     ]);
     const saved = JSON.parse(
       readFileSync(join(dir, `match-${file}.json`), 'utf8'),
@@ -73,22 +55,8 @@ for (const file of ['sheet.dxf', 'sheet.dwg']) {
       PLAN_VIEW,
     );
     assert.deepEqual(rowsOf(plan, 'match_counts'), [
-      {
-        match: 'Drain - Type A',
-        region: PLAN_VIEW,
-        inserts: 5,
-        blocks: 2,
-        nested: 0,
-        total: 5,
-      },
-      {
-        match: 'Gate',
-        region: PLAN_VIEW,
-        inserts: 1,
-        blocks: 1,
-        nested: 0,
-        total: 1,
-      },
+      { match: 'Drain - Type A', region: PLAN_VIEW, inserts: 5, blocks: 2 },
+      { match: 'Gate', region: PLAN_VIEW, inserts: 1, blocks: 1 },
     ]);
     // A matched name with no insert in any region gets no row.
     assert.deepEqual(

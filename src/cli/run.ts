@@ -129,6 +129,11 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary: 'Only blocks whose name contains this',
       },
       all: { type: 'boolean', summary: 'Include anonymous blocks' },
+      nested: {
+        type: 'boolean',
+        summary:
+          'Add in_model, how many model space shows through nested blocks. Given unasked when the drawing holds an array insert',
+      },
       by: {
         type: 'string',
         value: 'family',
@@ -196,7 +201,12 @@ export const COMMANDS: readonly CommandSpec[] = [
       count: {
         type: 'boolean',
         summary:
-          'Count inserts per named or matched block and region (arrays by column x row; nested and total too), with a total per --match',
+          'Count inserts per named or matched block and region (arrays by column x row), with a total per --match',
+      },
+      nested: {
+        type: 'boolean',
+        summary:
+          'With --count, add the inserts inside other blocks as nested, and total. Given unasked when the drawing holds an array insert',
       },
       handle: {
         type: 'string',
