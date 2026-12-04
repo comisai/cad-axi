@@ -95,6 +95,10 @@ export type Ent =
       rotation?: number;
       normal?: Xyz;
       attribs?: Array<{ tag: string; value: string; at: Xyz; height: number }>;
+      /** An array insert (MINSERT): columns, rows and their spacings. */
+      array?: { cols: number; rows: number; cs: number; rs: number };
+      /** Group 60: an entity that is not shown. */
+      invisible?: boolean;
     }
   | {
       kind: 'ATTDEF';
@@ -481,7 +485,9 @@ export function writeDxf(d: DxfDrawing): Buffer {
   block('*Paper_Space', 0, [0, 0, 0], '', [], true);
   for (const b of d.blocks ?? []) {
     const hasAtt = b.entities.some((e) => e.kind === 'ATTDEF');
-    block(b.name, hasAtt ? 2 : 0, b.base ?? [0, 0, 0], '', b.entities, false);
+    // Flag 1 marks an unnamed block, such as the one an associative array uses.
+    const flags = (hasAtt ? 2 : 0) | (b.name.startsWith('*') ? 1 : 0);
+    block(b.name, flags, b.base ?? [0, 0, 0], '', b.entities, false);
   }
   for (const x of d.xrefs ?? []) block(x.name, 4, [0, 0, 0], x.path, [], false);
   o.g(0, 'ENDSEC');
@@ -768,7 +774,8 @@ function entity(o: Out, e: Ent, owner: string, paper: boolean): void {
     case 'INSERT': {
       const h = o.handle();
       common(o, 'INSERT', owner, paper, e, h);
-      o.g(100, 'AcDbBlockReference');
+      if (e.invisible) o.g(60, 1);
+      o.g(100, e.array ? 'AcDbMInsertBlock' : 'AcDbBlockReference');
       if (e.attribs?.length) o.g(66, 1);
       o.g(2, e.block);
       point(o, 10, e.at);
@@ -777,6 +784,12 @@ function entity(o: Out, e: Ent, owner: string, paper: boolean): void {
       o.g(42, sy);
       o.g(43, sz);
       if (e.rotation) o.g(50, e.rotation);
+      if (e.array) {
+        o.g(70, e.array.cols);
+        o.g(71, e.array.rows);
+        o.g(44, e.array.cs);
+        o.g(45, e.array.rs);
+      }
       normal(o, e.normal);
       if (e.attribs?.length) {
         for (const a of e.attribs) {

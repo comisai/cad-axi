@@ -141,7 +141,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       ...READ,
     },
     summary:
-      'Blocks with insert counts and attribute tags. Use --full for reference locations',
+      'Blocks with insert counts (arrays by column x row) and attribute tags. Use --full for reference locations',
     run: blocks,
   },
   {
@@ -196,7 +196,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       count: {
         type: 'boolean',
         summary:
-          'Count inserts per named or matched block and region, with a total per --match',
+          'Count inserts per named or matched block and region (arrays by column x row; nested and total too), with a total per --match',
       },
       handle: {
         type: 'string',

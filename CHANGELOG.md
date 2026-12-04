@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. No field or flag is renamed or removed. The details are in the list below.
+
+- `query --count`: `block_counts` and `match_counts` rows add `nested` (inserts inside other blocks) and `total`. The number to report for how many are drawn is `total`; `inserts` still counts only those stored in the space, now with an array as columns x rows. A matched name that is drawn only inside blocks now has a row, with `inserts: 0`. A `counted` line appears when any row has `nested`.
+- `blocks` (also `--by family`): `inserts` counts an array as columns x rows. Rows add `in_model`; the column and a `counted` line show only when it differs from `inserts` for some row.
+- `query` without `--count`: an array insert stays one row. Its `detail` adds the columns and rows, saved rows add `array`, `instances` and `points`, and an `instances` line appears. `--region` now matches it when any of its places lies in the box.
+- `overlap`: each place of an array is one insert, so `inserts_a`, `inserts_b`, `shared`, `b_only`, the `summary` and the shift vote can differ. Saved `b_only_inserts` of an array add `column` and `row`, and share its `h`. An `unnamed` line appears when a region holds inserts of unnamed blocks that hold inserts.
+- `texts` and everything that reads labels (`measure --by size`, `runs`, `area --rooms`, `render`): an array insert's attributes show at each of its places.
+
+### All changes
+
+- An array insert (an INSERT with columns and rows, a MINSERT) was counted once by `blocks`, `query --count` and `overlap`, and its attributes were read once. A bench drawing with six basins inside bathroom blocks and a 2 x 3 array of basins answered 7 for 12. It now counts as columns x rows, each at its own place, mirrored, turned and nested ones included.
+- `query --count` also counts the inserts inside other blocks, which includes the items of an associative array whose items are blocks.
+
 ## 0.2.5
 
 A private real-drawing check passed. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.

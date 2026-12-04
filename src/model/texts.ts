@@ -2,8 +2,17 @@
 // inserts, with inserts opened, each placed in world coordinates and decoded
 // beside its stored form.
 
+import { instancePoint, placer } from './arrays.ts';
 import type { Attrib, Drawing, Entity, P3 } from './drawing.ts';
-import { apply, applyVec, type Mat, norm, ocs, then } from './geometry.ts';
+import {
+  apply,
+  applyVec,
+  type Mat,
+  norm,
+  ocs,
+  then,
+  translate,
+} from './geometry.ts';
 import {
   type Decoded,
   type DosMode,
@@ -153,6 +162,7 @@ export function collectTexts(
       depth,
     });
   };
+  const instancesOf = placer();
   for (const item of walk(d, owners)) {
     const e = item.e;
     if (e.kind === 'TEXT' || e.kind === 'MTEXT')
@@ -166,20 +176,30 @@ export function collectTexts(
         item.hidden,
         item.depth,
       );
-    else if (e.kind === 'INSERT')
-      for (const a of e.attribs ?? []) {
-        const layer = item.depth > 0 && a.layer === '0' ? item.layer : a.layer;
-        add(
-          a,
-          'ATTRIB',
+    else if (e.kind === 'INSERT' && e.attribs?.length) {
+      // An array insert shows its attributes at every column and row.
+      const first = instancePoint(e, 0, 0);
+      for (const { at } of instancesOf(e)) {
+        const m = then(
+          translate([at[0] - first[0], at[1] - first[1], at[2] - first[2]]),
           item.m,
-          layer,
-          e.block ?? null,
-          item.insert,
-          item.hidden,
-          item.depth,
         );
+        for (const a of e.attribs) {
+          const layer =
+            item.depth > 0 && a.layer === '0' ? item.layer : a.layer;
+          add(
+            a,
+            'ATTRIB',
+            m,
+            layer,
+            e.block ?? null,
+            item.insert,
+            item.hidden,
+            item.depth,
+          );
+        }
       }
+    }
   }
   return out;
 }

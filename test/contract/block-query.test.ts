@@ -41,12 +41,12 @@ for (const file of ['symbols.dxf', 'symbols.dwg']) {
       out,
     );
     const expected = [
-      { block: 'VALVE', region: west, inserts: 2 },
-      { block: 'CAP', region: west, inserts: 0 },
-      { block: 'SPARE', region: west, inserts: 0 },
-      { block: 'VALVE', region: east, inserts: 1 },
-      { block: 'CAP', region: east, inserts: 1 },
-      { block: 'SPARE', region: east, inserts: 0 },
+      { block: 'VALVE', region: west, inserts: 2, nested: 0, total: 2 },
+      { block: 'CAP', region: west, inserts: 0, nested: 2, total: 2 },
+      { block: 'SPARE', region: west, inserts: 0, nested: 0, total: 0 },
+      { block: 'VALVE', region: east, inserts: 1, nested: 0, total: 1 },
+      { block: 'CAP', region: east, inserts: 1, nested: 1, total: 2 },
+      { block: 'SPARE', region: east, inserts: 0, nested: 0, total: 0 },
     ];
     assert.deepEqual(rowsOf(result, 'block_counts'), expected.slice(0, 1));
     assert.deepEqual(rowsOf(saved(out), 'block_counts'), expected);
@@ -60,9 +60,9 @@ for (const file of ['symbols.dxf', 'symbols.dwg']) {
       'all',
     );
     assert.deepEqual(rowsOf(total, 'block_counts'), [
-      { block: 'VALVE', region: null, inserts: 2 },
-      { block: 'CAP', region: null, inserts: 2 },
-      { block: 'SPARE', region: null, inserts: 0 },
+      { block: 'VALVE', region: null, inserts: 2, nested: 0, total: 2 },
+      { block: 'CAP', region: null, inserts: 2, nested: 2, total: 4 },
+      { block: 'SPARE', region: null, inserts: 0, nested: 0, total: 0 },
     ]);
   });
 

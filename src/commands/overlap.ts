@@ -4,6 +4,7 @@
 
 import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
+import { instanceCount, placer } from '../model/arrays.ts';
 import type { Drawing, Entity, P2, P3 } from '../model/drawing.ts';
 import { familiesOf, pairViews } from '../model/families.ts';
 import { apply, type Box, inBox, ocs } from '../model/geometry.ts';
@@ -64,22 +65,58 @@ interface Insert {
   name: string;
   at: P3;
   rotation: number;
+  /** For one instance of an array insert, from 1. */
+  column?: number;
+  row?: number;
 }
 
-/** Inserts of named blocks stored in model space, with their points in a box. */
+/** Array instances compared in one view: each is matched against the other's. */
+const MAX_ARRAY_INSTANCES = 20_000;
+
+/**
+ * Inserts of named blocks stored in model space, with their points in a box:
+ * an array insert gives one per column and row. Inserts of unnamed blocks
+ * that hold inserts, as an associative array is stored, are only counted.
+ */
 function insertsIn(d: Drawing, owners: string[], box: Box, all: boolean) {
   const out: Insert[] = [];
+  const unnamed: string[] = [];
+  const instancesOf = placer();
+  let arrayed = 0;
   for (const item of walk(d, owners, { inserts: false })) {
     const e = item.e;
     if (e.kind !== 'INSERT' || !e.block || !e.at) continue;
     if (item.hidden && !all) continue;
     const def = d.blocks.get(e.block);
-    if (!def || def.anonymous || def.external || def.layout) continue;
-    const at = apply(ocs(e.n), e.at);
-    if (!inBox(box, at[0], at[1])) continue;
-    out.push({ e, block: e.block, name: e.block, at, rotation: e.rot ?? 0 });
+    if (!def || def.external || def.layout) continue;
+    if (def.anonymous) {
+      const at = apply(ocs(e.n), e.at);
+      if (
+        inBox(box, at[0], at[1]) &&
+        d.byOwner.get(e.block)?.some((c) => c.kind === 'INSERT')
+      )
+        unnamed.push(e.h);
+      continue;
+    }
+    const array = instanceCount(e) > 1;
+    for (const { at, column, row } of instancesOf(e)) {
+      if (!inBox(box, at[0], at[1])) continue;
+      if (array && ++arrayed > MAX_ARRAY_INSTANCES)
+        throw new AxiError(
+          'too_large',
+          'A region holds more array instances than overlap compares. Give smaller regions.',
+        );
+      out.push({
+        e,
+        block: e.block,
+        name: e.block,
+        at,
+        rotation: e.rot ?? 0,
+        ...(array ? { column: column + 1, row: row + 1 } : {}),
+      });
+    }
   }
-  return out;
+  return { inserts: out, unnamed };
 }
 
 const rotationKey = (r: number) =>
@@ -158,8 +195,19 @@ export async function overlap(input: CommandInput): Promise<string> {
   const options = { all, ...(layers ? { layers } : {}) };
   const piecesA = piecesOf(d, owners, boxA, options).pieces;
   const piecesB = piecesOf(d, owners, boxB, options).pieces;
-  const insertsA = insertsIn(d, owners, boxA, all);
-  const insertsB = insertsIn(d, owners, boxB, all);
+  const { inserts: insertsA, unnamed: unnamedA } = insertsIn(
+    d,
+    owners,
+    boxA,
+    all,
+  );
+  const { inserts: insertsB, unnamed: unnamedB } = insertsIn(
+    d,
+    owners,
+    boxB,
+    all,
+  );
+  const unnamed = new Set([...unnamedA, ...unnamedB]).size;
   // Building-model exports name each block after its view too; one item
   // shown in two views is matched by its family.
   const families = pairViews(
@@ -326,6 +374,11 @@ export async function overlap(input: CommandInput): Promise<string> {
     shift_basis: basis,
     tolerance: `${round(tolerance, 6)} drawing units for lines, ${round(insertTolerance, 6)} for inserts`,
     lengths: `metres, from ${units.name} (${units.basis === 'file' ? 'stated by the file' : 'given'})`,
+    ...(unnamed
+      ? {
+          unnamed: `${unnamed} insert${unnamed === 1 ? ' of an unnamed block that holds' : 's of unnamed blocks that hold'} inserts (such as an associative array) not compared; \`cad-axi query <file> --count\` counts what they hold`,
+        }
+      : {}),
     ...([...insertsA, ...insertsB].some((i) => families.get(i.block)?.view)
       ? {
           blocks_by:
@@ -345,6 +398,8 @@ export async function overlap(input: CommandInput): Promise<string> {
       family: i.name === i.block ? undefined : i.name,
       layer: i.e.layer,
       at: i.at,
+      column: i.column,
+      row: i.row,
     })),
   });
   if (saved) head.saved = saved;
