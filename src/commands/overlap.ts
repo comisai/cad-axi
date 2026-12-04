@@ -4,7 +4,7 @@
 
 import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
-import { instanceCount, placer } from '../model/arrays.ts';
+import { holdsArrays, instanceCount, placer } from '../model/arrays.ts';
 import type { Drawing, Entity, P2, P3 } from '../model/drawing.ts';
 import { familiesOf, pairViews } from '../model/families.ts';
 import { apply, type Box, inBox, ocs } from '../model/geometry.ts';
@@ -374,7 +374,7 @@ export async function overlap(input: CommandInput): Promise<string> {
     shift_basis: basis,
     tolerance: `${round(tolerance, 6)} drawing units for lines, ${round(insertTolerance, 6)} for inserts`,
     lengths: `metres, from ${units.name} (${units.basis === 'file' ? 'stated by the file' : 'given'})`,
-    ...(unnamed
+    ...(unnamed && holdsArrays(d)
       ? {
           unnamed: `${unnamed} insert${unnamed === 1 ? ' of an unnamed block that holds' : 's of unnamed blocks that hold'} inserts (such as an associative array) not compared; \`cad-axi query <file> --count\` counts what they hold`,
         }

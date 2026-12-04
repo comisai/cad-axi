@@ -4,6 +4,7 @@ import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import {
   arraySize,
+  holdsArrays,
   type Instance,
   instanceCount,
   placer,
@@ -182,7 +183,8 @@ export async function blocks(input: CommandInput): Promise<string> {
   for (const e of d.entities)
     if (e.kind === 'INSERT' && e.block)
       inserts.set(e.block, (inserts.get(e.block) ?? 0) + instanceCount(e));
-  const placed = placedInModel(d);
+  const nested = input.values.nested === true || holdsArrays(d);
+  const placed = nested ? placedInModel(d) : null;
   const withAll = input.values.all === true;
   const match = str(input.values, 'match')?.toLowerCase();
   const rows = [...d.blocks.values()]
@@ -198,7 +200,9 @@ export async function blocks(input: CommandInput): Promise<string> {
           ? 'anonymous'
           : 'block',
       inserts: inserts.get(b.name) ?? 0,
-      in_model: placed ? (placed.get(b.name) ?? 0) : null,
+      ...(nested
+        ? { in_model: placed ? (placed.get(b.name) ?? 0) : null }
+        : {}),
       entities: b.entities,
       attributes: b.attributes.join(', ') || null,
       ...(b.external ? referenceFields(path, b) : {}),
@@ -206,10 +210,10 @@ export async function blocks(input: CommandInput): Promise<string> {
     .sort((a, b) => b.inserts - a.inserts || a.name.localeCompare(b.name));
   const limit = positiveInt(input.values, 'limit', 20);
   const full = input.values.full === true;
-  if (by) return familyOutput(input, rows, limit, full);
+  if (by) return familyOutput(input, rows, nested, limit, full);
   const shown = full ? rows : rows.slice(0, limit);
   const saved = save(input.io, str(input.values, 'save'), { blocks: rows });
-  const differs = rows.some((r) => r.in_model !== r.inserts);
+  const differs = nested && rows.some((r) => r.in_model !== r.inserts);
   return listOutput({
     key: 'blocks',
     summary: rows.length
@@ -531,8 +535,9 @@ function familyOutput(
   blockRows: ReadonlyArray<{
     name: string;
     inserts: number;
-    in_model: number | null;
+    in_model?: number | null;
   }>,
+  nested: boolean,
   limit: number,
   full: boolean,
 ): string {
@@ -564,7 +569,7 @@ function familyOutput(
     f.in_model =
       f.in_model === null || b.in_model === null
         ? null
-        : f.in_model + b.in_model;
+        : f.in_model + (b.in_model ?? 0);
     if (view === null) continue;
     f.views.set(view, (f.views.get(view) ?? 0) + b.inserts);
     const v = views.get(view) ?? { blocks: 0, inserts: 0 };
@@ -583,7 +588,7 @@ function familyOutput(
         : null,
       view_inserts: perView.length ? Object.fromEntries(perView) : null,
       inserts: f.inserts,
-      in_model: f.in_model,
+      ...(nested ? { in_model: f.in_model } : {}),
       blocks: f.names.length,
       names: f.names,
     };
@@ -600,7 +605,7 @@ function familyOutput(
       views: view_inserts,
     })),
   });
-  const differs = rows.some((r) => r.in_model !== r.inserts);
+  const differs = nested && rows.some((r) => r.in_model !== r.inserts);
   return listOutput({
     key: 'families',
     summary: `${countLine(shown.length, rows.length, 'family', 'families')} from ${plural(blockRows.length, 'block')}, ${plural(viewRows.length, 'view')}`,
@@ -654,6 +659,8 @@ export async function query(input: CommandInput): Promise<string> {
     if ([...m].length > 200)
       throw usage('--match is limited to 200 characters.');
   }
+  if (input.values.nested === true && !count)
+    throw usage('--nested adds to --count: give both.');
   if (count && !blocks.size && !matches.length)
     throw usage('--count needs at least one --block <name> or --match <text>.');
   if (count && blocks.size * Math.max(1, regions.length) > MAX_BLOCK_COUNTS)
@@ -694,6 +701,7 @@ export async function query(input: CommandInput): Promise<string> {
         'unknown_block',
         'The drawing defines no block by that name. Run `cad-axi blocks <file>` for the names.',
       );
+  const withNested = count && (input.values.nested === true || holdsArrays(d));
   const countRegions = count
     ? (regions.length ? regions : [{ region: null, box: null }]).map((r) => ({
         ...r,
@@ -841,7 +849,7 @@ export async function query(input: CommandInput): Promise<string> {
     );
   if (count) {
     // Those inside other blocks. A handle names only what it points at.
-    if (!handles.size && (!types.size || types.has('INSERT')))
+    if (withNested && !handles.size && (!types.size || types.has('INSERT')))
       for (const item of walk(d, owners, { references: true }))
         if (
           item.depth > 0 &&
@@ -876,8 +884,7 @@ export async function query(input: CommandInput): Promise<string> {
           block,
           region,
           inserts,
-          nested: within,
-          total: inserts + within,
+          ...(withNested ? { nested: within, total: inserts + within } : {}),
         };
       }),
     );
@@ -898,8 +905,7 @@ export async function query(input: CommandInput): Promise<string> {
           region,
           inserts,
           blocks,
-          nested: within,
-          total: inserts + within,
+          ...(withNested ? { nested: within, total: inserts + within } : {}),
         };
       }),
     );
@@ -923,9 +929,16 @@ export async function query(input: CommandInput): Promise<string> {
         ...(saved ? { saved } : {}),
       },
       rows: shown,
-      columns: ['block', 'region', 'inserts', 'nested', 'total'],
+      columns: [
+        'block',
+        'region',
+        'inserts',
+        ...(withNested ? ['nested', 'total'] : []),
+      ],
       help: [
-        'Run `cad-axi query <file> --block <name>` for the inserts stored in the space',
+        withNested
+          ? 'Run `cad-axi query <file> --block <name>` for the inserts stored in the space'
+          : 'Run `cad-axi query <file> --block <name>` for individual inserts',
         ...(matches.length
           ? [
               'Run `cad-axi blocks <file> --by family` to see how the matched names group by view',

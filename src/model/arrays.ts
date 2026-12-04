@@ -3,7 +3,7 @@
 // insert's rotation and extrusion, not its scale.
 
 import { AxiError } from '../errors.ts';
-import type { Entity, P3 } from './drawing.ts';
+import type { Drawing, Entity, P3 } from './drawing.ts';
 import { apply, IDENTITY, insertMatrix, type Mat } from './geometry.ts';
 
 /** Instances one command places one by one, over all the arrays it reads. */
@@ -20,6 +20,15 @@ export function arraySize(e: Entity): { columns: number; rows: number } {
 export function instanceCount(e: Entity): number {
   const { columns, rows } = arraySize(e);
   return columns * rows;
+}
+
+/**
+ * Whether any insert of the drawing is an array. Counts of inserts inside
+ * other blocks are given unasked only then, so a drawing without arrays is
+ * answered with the stored counts alone.
+ */
+export function holdsArrays(d: Drawing): boolean {
+  return d.entities.some((e) => e.kind === 'INSERT' && instanceCount(e) > 1);
 }
 
 export interface Instance {
