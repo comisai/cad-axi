@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.5
+
+Not run for this release: the live test on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.
 
 ### Changed output that callers read
 
-- `overlap` can now group per-view block names on a drawing with fewer than 20 names per view. Its `blocks` rows then name the family, with `blocks_by`, where they named each block before, and `b_only` inserts that were counted twice are now `shared`. The shift vote counts those inserts too, so `shift_basis` can give a higher count. Saved `b_only_inserts` add `family`.
+For callers that parse results, such as the Comis drawing skills. Only `overlap` changes. The details are in the list below.
+
+- `overlap` can now group per-view block names on a drawing with fewer than 20 names per view. Its `blocks` rows then name the family, with `blocks_by`, where they named each block before, and `b_only` inserts that were counted twice are now `shared`. The shift vote counts those inserts too, so `shift_basis` can give a higher count. Saved `b_only_inserts` add `family`. The `summary` insert count follows the new `b_only`. Because the vote counts more inserts, a call without `--shift` can differ in which shift it finds and in whether it is refused `no_overlap`; one refused before for too few matches can now give a result. On a larger drawing, a name that the 20-name rule left whole can now be grouped too.
 
 ### All changes
 
