@@ -5,7 +5,7 @@
 import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import type { Drawing, Entity, P2, P3 } from '../model/drawing.ts';
-import { familiesOf } from '../model/families.ts';
+import { familiesOf, pairViews } from '../model/families.ts';
 import { apply, type Box, inBox, ocs } from '../model/geometry.ts';
 import { metres, needMetres, unitsOf } from '../model/units.ts';
 import { overlaidPairs, pointText, viewportsOf } from '../model/viewports.ts';
@@ -59,6 +59,7 @@ function shiftFlag(input: CommandInput): Shift | null {
 
 interface Insert {
   e: Entity;
+  block: string;
   /** The block's family when its name carries an element id and a view, else its name. */
   name: string;
   at: P3;
@@ -66,13 +67,7 @@ interface Insert {
 }
 
 /** Inserts of named blocks stored in model space, with their points in a box. */
-function insertsIn(
-  d: Drawing,
-  owners: string[],
-  box: Box,
-  all: boolean,
-  nameOf: (block: string) => string,
-) {
+function insertsIn(d: Drawing, owners: string[], box: Box, all: boolean) {
   const out: Insert[] = [];
   for (const item of walk(d, owners, { inserts: false })) {
     const e = item.e;
@@ -82,7 +77,7 @@ function insertsIn(
     if (!def || def.anonymous || def.external || def.layout) continue;
     const at = apply(ocs(e.n), e.at);
     if (!inBox(box, at[0], at[1])) continue;
-    out.push({ e, name: nameOf(e.block), at, rotation: e.rot ?? 0 });
+    out.push({ e, block: e.block, name: e.block, at, rotation: e.rot ?? 0 });
   }
   return out;
 }
@@ -163,16 +158,21 @@ export async function overlap(input: CommandInput): Promise<string> {
   const options = { all, ...(layers ? { layers } : {}) };
   const piecesA = piecesOf(d, owners, boxA, options).pieces;
   const piecesB = piecesOf(d, owners, boxB, options).pieces;
+  const insertsA = insertsIn(d, owners, boxA, all);
+  const insertsB = insertsIn(d, owners, boxB, all);
   // Building-model exports name each block after its view too; one item
   // shown in two views is matched by its family.
-  const families = familiesOf(
-    [...d.blocks.values()]
-      .filter((b) => !b.anonymous && !b.layout)
-      .map((b) => b.name),
+  const families = pairViews(
+    insertsA.map((i) => i.block),
+    insertsB.map((i) => i.block),
+    familiesOf(
+      [...d.blocks.values()]
+        .filter((b) => !b.anonymous && !b.layout)
+        .map((b) => b.name),
+    ),
   );
-  const nameOf = (block: string) => families.get(block)?.family ?? block;
-  const insertsA = insertsIn(d, owners, boxA, all, nameOf);
-  const insertsB = insertsIn(d, owners, boxB, all, nameOf);
+  for (const i of [...insertsA, ...insertsB])
+    i.name = families.get(i.block)?.family ?? i.block;
 
   let shift: Shift;
   let basis: string;
@@ -326,9 +326,7 @@ export async function overlap(input: CommandInput): Promise<string> {
     shift_basis: basis,
     tolerance: `${round(tolerance, 6)} drawing units for lines, ${round(insertTolerance, 6)} for inserts`,
     lengths: `metres, from ${units.name} (${units.basis === 'file' ? 'stated by the file' : 'given'})`,
-    ...([...insertsA, ...insertsB].some(
-      (i) => families.get(i.e.block as string)?.view,
-    )
+    ...([...insertsA, ...insertsB].some((i) => families.get(i.block)?.view)
       ? {
           blocks_by:
             'family: block names that end in -<element id>-<view> are grouped without the id and the view',
@@ -343,8 +341,8 @@ export async function overlap(input: CommandInput): Promise<string> {
     b_only: stretches,
     b_only_inserts: onlyB.map((i) => ({
       h: i.e.h,
-      block: i.e.block,
-      family: i.name === i.e.block ? undefined : i.name,
+      block: i.block,
+      family: i.name === i.block ? undefined : i.name,
       layer: i.e.layer,
       at: i.at,
     })),

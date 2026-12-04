@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed output that callers read
+
+- `overlap` can now group per-view block names on a drawing with fewer than 20 names per view. Its `blocks` rows then name the family, with `blocks_by`, where they named each block before, and `b_only` inserts that were counted twice are now `shared`. The shift vote counts those inserts too, so `shift_basis` can give a higher count. Saved `b_only_inserts` add `family`.
+
+### All changes
+
+- `overlap` matched per-view block names only when 20 or more names ended in the same view, so on a small two-view drawing every insert of view B looked missing from view A, and adding `b_only` counted it twice. It now also groups a family when its names inserted in region A and in region B read `<family>-<id>-<view>` with different views, where the id is `V` and digits or four digits or more. Inserts still match only within 50 mm after the shift. Names that `blocks --by family` already groups are read as before, and that command is unchanged.
+
 ## 0.2.4
 
 Not run for this release: the live test on real drawings for the release commit, and opening written files in AutoCAD or DWG TrueView with AUDIT ([releasing](docs/releasing.md)). Neither was available.

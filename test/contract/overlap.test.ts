@@ -228,6 +228,96 @@ it('refuses, never prints a zero, when the views share nothing or the shift is u
   assert.equal(body(one.stdout).code, 'usage');
 });
 
+const insert = (block: string, x: number, y: number): Ent => ({
+  kind: 'INSERT',
+  layer: 'WET-FIXT',
+  block,
+  at: [x, y],
+});
+const marks = (...names: string[]) =>
+  names.map((name) => ({
+    name,
+    entities: [
+      { kind: 'CIRCLE', layer: '0', center: [0, 0], radius: 100 } as Ent,
+    ],
+  }));
+
+it('matches per-view block names on a drawing with only a few of them', async () => {
+  // Three drains: view A shows two, view B shows those two and one more.
+  // Every view names its block after itself, far fewer than 20 names.
+  const { dir, run } = fixture({
+    ...DRAWING,
+    blocks: marks(
+      'Floor Drain-1001-FLOOR',
+      'Floor Drain-1001-SLAB',
+      'Floor Drain-V7-SLAB',
+    ),
+    model: [
+      ...views().filter((e) => e.kind === 'LINE'),
+      insert('Floor Drain-1001-FLOOR', 2000, 2000),
+      insert('Floor Drain-1001-FLOOR', 8000, 6000),
+      insert('Floor Drain-1001-SLAB', 52000, 2000),
+      insert('Floor Drain-1001-SLAB', 58000, 6000),
+      insert('Floor Drain-V7-SLAB', 60000, 12000),
+    ],
+  });
+  const r = await run(
+    '--region',
+    A,
+    '--region',
+    B,
+    '--layer',
+    'WET-AXIS',
+    '--save',
+    'b-only.json',
+  );
+  assert.equal(r.shift, '50000,0');
+  // The two drains vote for the shift with the three pipes.
+  assert.match(String(r.shift_basis), /^found by 5 matching/);
+  assert.match(String(r.blocks_by), /^family/);
+  assert.deepEqual(rowsOf(r, 'blocks'), [
+    {
+      block: 'Floor Drain',
+      inserts_a: 2,
+      inserts_b: 3,
+      shared: 2,
+      b_only: 1,
+    },
+  ]);
+  const [row] = rowsOf(r, 'blocks');
+  assert.equal(Number(row?.inserts_a) + Number(row?.b_only), 3);
+  const saved = JSON.parse(readFileSync(join(dir, 'b-only.json'), 'utf8'));
+  assert.deepEqual(
+    saved.b_only_inserts.map((i: { block: string; family: string }) => [
+      i.block,
+      i.family,
+    ]),
+    [['Floor Drain-V7-SLAB', 'Floor Drain']],
+  );
+});
+
+it('keeps names whole that only look like per-view names', async () => {
+  // A short number is a size, not an element id.
+  const { run } = fixture({
+    ...DRAWING,
+    blocks: marks('Door-90-LEFT', 'Door-90-RIGHT'),
+    model: [
+      ...views().filter((e) => e.kind === 'LINE'),
+      insert('Door-90-LEFT', 2000, 2000),
+      insert('Door-90-RIGHT', 52000, 2000),
+    ],
+  });
+  const r = await run('--region', A, '--region', B, '--layer', 'WET-AXIS');
+  assert.equal(r.blocks_by, undefined);
+  assert.deepEqual(
+    rowsOf(r, 'blocks').map((b) => [b.block, b.shared, b.b_only]),
+    [
+      ['Door-90-RIGHT', 0, 1],
+      ['Door-90-LEFT', 0, 0],
+    ],
+  );
+});
+
 it('matches the inserts of one family across views named after the view', async () => {
   // A building-model export names a block after its family, element id and
   // view, so one drain has a different block in each view.
