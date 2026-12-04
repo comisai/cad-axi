@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.6
+
+A private real-drawing check passed against 0.2.5: no insert count of 0.2.5 changed, and `info`, `overlap`, `texts`, `measure`, `runs`, `area` and `check` answered as before. Its drawings hold no array insert, so the array counting is covered by the tests only. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.
 
 ### Changed output that callers read
 
@@ -11,6 +13,7 @@ For callers that parse results, such as the Comis drawing skills. No field or fl
 - `query` without `--count`: an array insert stays one row. Its `detail` adds the columns and rows, saved rows add `array`, `instances` and `points`, and an `instances` line appears. `--region` now matches it when any of its places lies in the box.
 - `overlap`: each place of an array is one insert, so `inserts_a`, `inserts_b`, `shared`, `b_only`, the `summary` and the shift vote can differ. Saved `b_only_inserts` of an array add `column` and `row`, and share its `h`. An `unnamed` line appears when a region holds inserts of unnamed blocks that hold inserts.
 - `texts` and everything that reads labels (`measure --by size`, `runs`, `area --rooms`, `render`): an array insert's attributes show at each of its places.
+- `query --count --match --full` prints more than before when matched names are drawn only inside blocks, because each of them now has a row per region. A broad match that fitted before can now be refused `output_too_large`. Narrow it with `--match`, `--block` or `--region`, or read the file written by `--save`.
 
 ### All changes
 
