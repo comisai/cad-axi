@@ -2,7 +2,7 @@
 
 ## 0.2.5
 
-Not run for this release: the live test on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.
+A private real-drawing check passed. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.
 
 ### Changed output that callers read
 
