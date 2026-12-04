@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import type { Entity, P3 } from '../../src/model/drawing.ts';
-import { familiesOf } from '../../src/model/families.ts';
+import { familiesOf, pairViews } from '../../src/model/families.ts';
 import {
   apply,
   conicLength,
@@ -446,5 +446,59 @@ describe('block families from Revit names', () => {
   it('groups nothing when fewer than 20 names share a suffix', () => {
     const named = familiesOf(views(19, 'PLAN'));
     assert.ok([...named.values()].every((f) => f.view === null));
+  });
+});
+
+describe('block families paired between two views', () => {
+  const paired = (a: string[], b: string[]) => {
+    const named = pairViews(a, b, familiesOf([...a, ...b]));
+    return [...a, ...b].map((n) => named.get(n)?.family);
+  };
+
+  it('groups a family that the two views name apart', () => {
+    assert.deepEqual(
+      paired(['Tee-1001-FLOOR', 'Tee-V3-FLOOR'], ['Tee-2002-SLAB']),
+      ['Tee', 'Tee', 'Tee'],
+    );
+  });
+
+  it('reads the view after the last element id', () => {
+    // Sizes and levels in a name are not where the view starts.
+    assert.deepEqual(
+      paired(['Panel-1200-1001-FLOOR'], ['Panel-1500-1002-SLAB']),
+      ['Panel-1200-1001-FLOOR', 'Panel-1500-1002-SLAB'],
+    );
+    assert.deepEqual(
+      paired(['Pipe-50-Elbow-1001-LEVEL-2'], ['Pipe-50-Elbow-V4-ROOF']),
+      ['Pipe-50-Elbow', 'Pipe-50-Elbow'],
+    );
+  });
+
+  it('keeps names whole without two different views', () => {
+    for (const [a, b] of [
+      // One view name in both: two blocks, not two views of one.
+      ['Tee-1001-PLAN', 'Tee-2002-PLAN'],
+      // A short number is not an element id.
+      ['Door-90-LEFT', 'Door-90-RIGHT'],
+      // Another family.
+      ['Tee-1001-FLOOR', 'Cap-1001-SLAB'],
+      // No view at all in one of them.
+      ['Tee', 'Tee-1001-SLAB'],
+    ] as const)
+      assert.deepEqual(paired([a], [b]), [a, b]);
+  });
+
+  it('pairs a rare name with a family the 20-name rule found', () => {
+    const many = Array.from(
+      { length: 20 },
+      (_, i) => `Fill ${i}-${100 + i}-FLOOR`,
+    );
+    const known = familiesOf([...many, 'Fill 0-7777-SLAB']);
+    assert.deepEqual(
+      pairViews(['Fill 0-100-FLOOR'], ['Fill 0-7777-SLAB'], known).get(
+        'Fill 0-7777-SLAB',
+      ),
+      { family: 'Fill 0', view: 'SLAB' },
+    );
   });
 });

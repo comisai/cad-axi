@@ -59,3 +59,54 @@ export function familiesOf(names: readonly string[]): Map<string, FamilyName> {
   }
   return out;
 }
+
+/** An element id as it stands before a view: V and digits, or four digits or more. */
+const ELEMENT_ID = /^(V\d+|\d{4,})$/;
+
+/** A name read at its last element id, so sizes in the family stay in it. */
+function lastIdSplit(name: string): Split | null {
+  return (
+    splits(name).findLast((s) =>
+      ELEMENT_ID.test(
+        name.slice(s.family.length + 1, name.length - s.view.length - 1),
+      ),
+    ) ?? null
+  );
+}
+
+/**
+ * `known`, plus the families that two views of one floor name apart. A
+ * drawing with few blocks never has VIEW_SUPPORT names for a view; two
+ * regions laid one on the other are evidence enough: a family is grouped
+ * when its names in view A and view B end in different views. `a` and `b`
+ * are the block names inserted in each view. A name `known` already read
+ * keeps that reading.
+ */
+export function pairViews(
+  a: readonly string[],
+  b: readonly string[],
+  known: ReadonlyMap<string, FamilyName>,
+): Map<string, FamilyName> {
+  const read = (name: string): FamilyName | null => {
+    const found = known.get(name);
+    return found?.view ? found : lastIdSplit(name);
+  };
+  const viewsOf = (names: readonly string[]) => {
+    const views = new Map<string, Set<string>>();
+    for (const r of names.map(read))
+      if (r?.view)
+        views.set(r.family, (views.get(r.family) ?? new Set()).add(r.view));
+    return views;
+  };
+  const inA = viewsOf(a);
+  const inB = viewsOf(b);
+  const out = new Map(known);
+  for (const name of new Set([...a, ...b])) {
+    const r = read(name);
+    if (!r) continue;
+    const va = inA.get(r.family);
+    const vb = inB.get(r.family);
+    if (va && vb && new Set([...va, ...vb]).size > 1) out.set(name, r);
+  }
+  return out;
+}
