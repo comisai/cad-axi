@@ -1,7 +1,8 @@
 // The engine bridge: which binary, how it is started, and how its output is
 // read. The engine runs once per command as a child process, with arguments
-// only, a heap cap, a time limit and a hard kill at the deadline. Its stdout
-// is newline-delimited JSON; every line is checked against the protocol.
+// only, a memory share, a time limit and a hard kill at the deadline. Its
+// stdout is newline-delimited JSON; every line is checked against the
+// protocol.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -13,8 +14,15 @@ import { AxiError, type ErrorCode } from '../errors.ts';
 export const PROTOCOL = 1;
 /** An engine line longer than this is refused. */
 export const MAX_LINE = 1024 * 1024;
-/** The engine's own time limit when the deadline is later or unset. */
-export const ENGINE_TIME_MS = 120_000;
+/**
+ * The engine's time limit when neither COMIS_DEADLINE nor --time-limit is
+ * set. A read that just fits a 5.5 GiB workbench took 177 s alone under
+ * gVisor (docs/engine-proof.md); this leaves room for two sharing the
+ * processors.
+ */
+export const ENGINE_TIME_MS = 600_000;
+/** The most time one engine run is given, whatever the deadline. */
+export const ENGINE_TIME_CAP_MS = 3_600_000;
 
 const RECORD_TYPES = new Set([
   'probe',
@@ -70,11 +78,14 @@ export function enginePath(): string {
   return path;
 }
 
-/**
- * The heap cap for the engine, in bytes: most of the container's memory
- * limit, leaving room for Node. Without a limit, most of the machine's memory.
- */
-export function heapLimit(): number {
+const MiB = 1024 * 1024;
+/** The least heap an engine is given. */
+const MIN_HEAP = 256 * MiB;
+/** Of the memory limit: the most the engine's heap may take. */
+const ONE_ENGINE = 0.6;
+
+/** The container's memory limit in bytes, or the machine's memory. */
+export function memoryLimit(): number {
   let limit = totalmem();
   for (const file of [
     '/sys/fs/cgroup/memory.max',
@@ -91,14 +102,38 @@ export function heapLimit(): number {
       // No such control file.
     }
   }
-  return Math.max(256 * 1024 * 1024, Math.floor(limit * 0.6));
+  return limit;
+}
+
+export interface MemoryShare {
+  /** The engine's heap cap, in bytes. */
+  heap: number;
+  /** The engine's address-space limit, in bytes: its heap and the rest. */
+  addressSpace: number;
+}
+
+/**
+ * The memory one engine may use: a heap of 60% of the container's limit,
+ * leaving room for Node and the rest of the workbench, and an address-space
+ * limit of that heap, the collector's tables (an eighth of the heap) and
+ * 256 MiB of code and native memory. The kernel, gVisor's included, refuses
+ * the engine more, so an over-large read fails alone with `out_of_memory`
+ * instead of taking the container's memory (docs/engine-proof.md).
+ */
+export function memoryShare(limit = memoryLimit()): MemoryShare {
+  const heap = Math.floor(Math.max(MIN_HEAP, limit * ONE_ENGINE));
+  return { heap, addressSpace: heap + Math.floor(heap / 8) + 256 * MiB };
 }
 
 export interface RunOptions {
   /** Tests only: another engine binary. Never taken from the environment. */
   engine?: string;
+  /** Tests only: the memory share, in place of the machine's. */
+  share?: MemoryShare;
   /** Epoch milliseconds after which the engine is stopped. */
   deadline?: number | undefined;
+  /** The most time this run may take, from --time-limit. */
+  timeLimitMs?: number | undefined;
   now: () => number;
   /** Each record, with the line the engine printed it on. */
   onRecord?: (record: EngineRecord, line: string) => void;
@@ -135,7 +170,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   unsupported:
     'The drawing uses a version or feature the engine does not handle, such as DWG from R13 or older. Ask for a copy saved as AutoCAD 2000 or later.',
   too_large:
-    'The drawing is larger than this tool reads at once: over the size, entity or memory limit.',
+    'The drawing is larger than this tool reads at once: over the size or entity limit.',
   timed_out:
     'The engine ran out of time before it finished. Run the command again with more time, or in a worker.',
   exists: 'The output file is already there. Name a new file with --out.',
@@ -155,6 +190,7 @@ const ENGINE_CODES = new Set<ErrorCode>([
   'unsupported',
   'too_large',
   'timed_out',
+  'out_of_memory',
   'exists',
   'unknown_handle',
   'unknown_layer',
@@ -162,8 +198,17 @@ const ENGINE_CODES = new Set<ErrorCode>([
   'invalid_spec',
 ]);
 
-function engineError(record: EngineRecord): AxiError {
+function outOfMemory(share: MemoryShare, stopped: boolean): AxiError {
+  return new AxiError(
+    'out_of_memory',
+    `${stopped ? 'The engine was stopped by the system, most likely for lack of memory.' : `The drawing needs more memory than this read may use here, ${share.heap} bytes.`} Run large drawing reads one at a time, never several at once; if it fails when run alone, the drawing is too large for this machine.`,
+    { memory_limit: share.heap },
+  );
+}
+
+function engineError(record: EngineRecord, share: MemoryShare): AxiError {
   const code = String(record.code);
+  if (code === 'out_of_memory') return outOfMemory(share, false);
   const exception =
     typeof record.exception === 'string' &&
     /^[A-Za-z][A-Za-z0-9_.]{0,80}$/.test(record.exception)
@@ -191,10 +236,14 @@ export function runEngine(
 ): Promise<EngineResult> {
   const engine = options.engine ?? enginePath();
   const now = options.now();
-  const remaining =
-    options.deadline === undefined
-      ? ENGINE_TIME_MS
-      : Math.min(ENGINE_TIME_MS, options.deadline - now);
+  // COMIS_DEADLINE alone bounds the run when it is set; --time-limit, when
+  // given, may only shorten it.
+  let remaining =
+    options.timeLimitMs ??
+    (options.deadline === undefined ? ENGINE_TIME_MS : ENGINE_TIME_CAP_MS);
+  if (options.deadline !== undefined)
+    remaining = Math.min(remaining, options.deadline - now);
+  remaining = Math.min(remaining, ENGINE_TIME_CAP_MS);
   if (remaining <= 0)
     return Promise.reject(
       new AxiError(
@@ -203,15 +252,33 @@ export function runEngine(
       ),
     );
   const limit = Math.max(1, Math.floor(remaining));
+  const share = options.share ?? memoryShare();
   return new Promise((resolve, reject) => {
-    const child = spawn(engine, [...args, '--time-limit-ms', String(limit)], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Only what the engine needs: never the caller's environment.
-      env: {
-        DOTNET_GCHeapHardLimit: heapLimit().toString(16),
-        DOTNET_gcServer: '0',
+    // The shell sets the address-space limit and becomes the engine. A
+    // system that refuses the limit still runs the engine, with its heap cap.
+    const child = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        'ulimit -v "$1" 2>/dev/null; shift; exec "$0" "$@"',
+        engine,
+        String(Math.ceil(share.addressSpace / 1024)),
+        ...args,
+        '--time-limit-ms',
+        String(limit),
+      ],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // Only what the engine needs: never the caller's environment. The
+        // collector reserves only its heap, so the reservation fits under
+        // the address-space limit.
+        env: {
+          DOTNET_GCHeapHardLimit: share.heap.toString(16),
+          DOTNET_GCRegionRange: share.heap.toString(16),
+          DOTNET_gcServer: '0',
+        },
       },
-    });
+    );
     const records: EngineRecord[] = [];
     let buffer = '';
     let stderr = '';
@@ -324,7 +391,7 @@ export function runEngine(
         ),
       );
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
       if (failure) {
         reject(failure);
@@ -333,7 +400,13 @@ export function runEngine(
       if (buffer.trim()) line(buffer.trim());
       const last = records.at(-1);
       if (last?.type === 'error') {
-        reject(engineError(last));
+        reject(engineError(last, share));
+        return;
+      }
+      // Killed, and not by this tool: on Linux that is the system's
+      // out-of-memory killer.
+      if (signal === 'SIGKILL') {
+        reject(outOfMemory(share, true));
         return;
       }
       if (code !== 0 || !last) {
@@ -343,6 +416,16 @@ export function runEngine(
             new AxiError(
               'unsupported_platform',
               `This cad-axi engine needs glibc ${glibc} or later.`,
+            ),
+          );
+          return;
+        }
+        // The shell could not run the engine at all.
+        if ((code === 126 || code === 127) && !last) {
+          reject(
+            new AxiError(
+              'unsupported_platform',
+              'The engine could not be started on this machine.',
             ),
           );
           return;

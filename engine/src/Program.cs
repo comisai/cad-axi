@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using ACadSharp;
 
 namespace CadAxi.Engine;
@@ -12,7 +13,11 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        using var rec = new Records(Console.OpenStandardOutput());
+        // Standard output as a plain file, not the console: the console sets
+        // itself up at the first write and needs memory then, which may be
+        // just when there is none left.
+        using var stdout = new FileStream(new SafeFileHandle(1, false), FileAccess.Write, 1);
+        using var rec = new Records(stdout);
         try
         {
             if (args.Length == 0) throw new EngineError("usage");
@@ -27,24 +32,39 @@ internal static class Program
                 _ => throw new EngineError("usage"),
             };
         }
-        catch (EngineError e)
+        catch (EngineError e) when (e.Code != Memory.Code)
+        {
+            Last(rec, stdout, e.Code, e.Detail);
+            return e.Code == "usage" ? 2 : 1;
+        }
+        catch (Exception e)
+        {
+            Last(rec, stdout, Memory.Exhausted(e) ? Memory.Code : "internal_error", null);
+            return 1;
+        }
+    }
+
+    // The error record, even when memory is short: should writing it fail,
+    // the record is written again without the exception name, as bytes.
+    private static void Last(Records rec, Stream stdout, string code, string? detail)
+    {
+        try
         {
             rec.Close("error", w =>
             {
-                w.WriteString("code", e.Code);
-                if (e.Detail is not null) w.WriteString("exception", e.Detail);
+                w.WriteString("code", code);
+                if (detail is not null) w.WriteString("exception", detail);
             });
-            return e.Code == "usage" ? 2 : 1;
         }
-        catch (OutOfMemoryException)
+        catch
         {
-            rec.Close("error", w => w.WriteString("code", "too_large"));
-            return 1;
-        }
-        catch (Exception)
-        {
-            rec.Close("error", w => w.WriteString("code", "internal_error"));
-            return 1;
+            try
+            {
+                stdout.Write(System.Text.Encoding.ASCII.GetBytes(
+                    $"{{\"p\":{Records.Protocol},\"type\":\"error\",\"code\":\"{code}\"}}\n"));
+                stdout.Flush();
+            }
+            catch { }
         }
     }
 
