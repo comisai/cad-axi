@@ -200,6 +200,7 @@ internal static class Writer
             TryDelete(path);
             if (Environment.GetEnvironmentVariable("CAD_AXI_ENGINE_TRACE") == "1") Console.Error.WriteLine(e);
             if (e is EngineError) throw;
+            if (Memory.Exhausted(e)) throw new EngineError(Memory.Code);
             throw new EngineError(e.GetType().Name == "CadNotSupportedException" ? "unsupported" : "internal_error", e.GetType().Name);
         }
 

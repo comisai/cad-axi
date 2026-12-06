@@ -13,6 +13,8 @@ import {
   REGION_FLAG,
   SAVE_FLAG,
   SPACE_FLAG,
+  TIME_LIMIT_FLAG,
+  timeLimitOf,
   UNITS_FLAG,
 } from '../commands/common.ts';
 import { check, diff, renderCommand } from '../commands/compare.ts';
@@ -68,7 +70,7 @@ const AS: FlagSpec = {
   value: '<2018|2013|2010|2004|2000>',
   summary: 'Output version, default 2018',
 };
-const SOURCE = { 'max-bytes': MAX_BYTES_FLAG };
+const SOURCE = { 'max-bytes': MAX_BYTES_FLAG, 'time-limit': TIME_LIMIT_FLAG };
 /** A command that only reads may reuse a kept read of its file. */
 const READ = { ...SOURCE, 'no-cache': NO_CACHE_FLAG };
 const KEEP_MARKS: FlagSpec = {
@@ -513,7 +515,7 @@ export function topHelp(): string {
     files:
       'reads only the files named; writes only --out, --save and its own cache, and never replaces a drawing',
     settings:
-      'COMIS_DEADLINE (epoch ms): stop and say so before this time. CAD_AXI_CACHE: the private folder that keeps drawings already read (default $XDG_CACHE_HOME/cad-axi or ~/.cache/cad-axi), or off',
+      'COMIS_DEADLINE (epoch ms): stop and say so before this time; the engine may run until then, at most an hour. CAD_AXI_CACHE: the private folder that keeps drawings already read (default $XDG_CACHE_HOME/cad-axi or ~/.cache/cad-axi), or off',
   })}\n${helpBlock([`Run \`${BIN} help <command>\` for its flags`])}`;
 }
 
@@ -586,7 +588,11 @@ export async function main(argv: string[], io: Io): Promise<number> {
       io.stdout(commandHelp(found));
       return 0;
     }
-    const result = await spec.run({ ...parsed, io });
+    const engineTimeMs = timeLimitOf(parsed.values);
+    const result = await spec.run({
+      ...parsed,
+      io: engineTimeMs === undefined ? io : { ...io, engineTimeMs },
+    });
     if (typeof result === 'string') {
       io.stdout(result);
       return 0;

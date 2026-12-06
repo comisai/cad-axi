@@ -21,6 +21,7 @@ export type ErrorCode =
   | 'exists'
   | 'verify_failed'
   | 'timed_out'
+  | 'out_of_memory'
   | 'output_too_large'
   | 'engine_failed'
   | 'internal_error';

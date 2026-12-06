@@ -83,8 +83,15 @@ internal static class Reader
 
         var e = 0;
         var w = 0;
+        var exhausted = false;
         void Note(object? sender, NotificationEventArgs n)
         {
+            // Out of memory is never a note: the read stops.
+            if (Memory.Exhausted(n.Exception))
+            {
+                exhausted = true;
+                throw new EngineError(Memory.Code);
+            }
             if (n.NotificationType == NotificationType.Error) { e++; notes?.Add("error", n.Message ?? ""); }
             else if (n.NotificationType == NotificationType.Warning)
             {
@@ -104,10 +111,12 @@ internal static class Reader
             }
             else doc = LegacyEncoding.ReadDxf(o.File, Note, out codepageAssumed);
         }
-        catch (OutOfMemoryException) { throw new EngineError("too_large"); }
+        catch (Exception x) when (exhausted || Memory.Exhausted(x)) { throw new EngineError(Memory.Code); }
         catch (EngineError) { throw; }
         catch (Exception x) when (x.GetType().Name == "CadNotSupportedException") { throw new EngineError("unsupported"); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
+        // The library may have read on past it.
+        if (exhausted) throw new EngineError(Memory.Code);
         errors = e;
         warnings = w;
         return doc;
@@ -122,7 +131,7 @@ internal static class Reader
         // A model that cannot be walked is a damaged file, not an engine fault.
         try { census = Emit(rec, doc, kind, codepageAssumed, o.File!, o.Entities, o.UnitEvidence, notes.Unlisted); }
         catch (EngineError) { throw; }
-        catch (OutOfMemoryException) { throw new EngineError("too_large"); }
+        catch (Exception x) when (Memory.Exhausted(x)) { throw new EngineError(Memory.Code); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
         foreach (var (level, text, count) in notes.List)
             rec.Write("note", w =>

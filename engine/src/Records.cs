@@ -28,12 +28,26 @@ internal sealed class Records : IDisposable
         lock (gate)
         {
             if (closed) return;
-            writer.WriteStartObject();
-            writer.WriteNumber("p", Protocol);
-            writer.WriteString("type", type);
-            body(writer);
-            writer.WriteEndObject();
-            writer.Flush();
+            var committed = writer.BytesCommitted;
+            try
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("p", Protocol);
+                writer.WriteString("type", type);
+                body(writer);
+                writer.WriteEndObject();
+                writer.Flush();
+            }
+            catch
+            {
+                // A record cut short, by running out of memory for one, is
+                // dropped, so the error record that follows is a line of
+                // its own.
+                var started = writer.BytesCommitted > committed;
+                writer.Reset(output);
+                if (started) output.WriteByte((byte)'\n');
+                throw;
+            }
             writer.Reset(output);
             output.WriteByte((byte)'\n');
             output.Flush();
@@ -50,8 +64,8 @@ internal sealed class Records : IDisposable
     {
         lock (gate)
         {
-            Write(type, body);
-            closed = true;
+            try { Write(type, body); }
+            finally { closed = true; }
         }
     }
 
@@ -62,6 +76,26 @@ internal sealed class Records : IDisposable
             closed = true;
             writer.Dispose();
         }
+    }
+}
+
+// Running out of memory is one answer wherever it happens: the CAD library
+// may wrap it in an exception of its own or, reading failsafe, report it as
+// a notification and go on.
+internal static class Memory
+{
+    public const string Code = "out_of_memory";
+
+    public static bool Exhausted(Exception? e)
+    {
+        for (var depth = 0; e is not null && depth < 32; depth++, e = e.InnerException)
+        {
+            // ENOMEM from the system, as when a mapping is refused.
+            if (e is OutOfMemoryException || e is EngineError { Code: Code }
+                || e is System.ComponentModel.Win32Exception { NativeErrorCode: 12 }) return true;
+            if (e is AggregateException all && all.InnerExceptions.Any(Exhausted)) return true;
+        }
+        return false;
     }
 }
 

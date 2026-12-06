@@ -139,6 +139,7 @@ async function writeChecked<T>(
 async function engineWrite(input: CommandInput, args: string[]) {
   const r = await runEngine(args, {
     deadline: deadlineOf(input.io),
+    timeLimitMs: input.io.engineTimeMs,
     now: () => input.io.now().getTime(),
   });
   const end = r.last;

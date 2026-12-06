@@ -14,6 +14,7 @@ const ALLOWED = new Set([
   'not_cad',
   'unsupported',
   'too_large',
+  'out_of_memory',
   'timed_out',
 ]);
 

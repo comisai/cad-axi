@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. No field or flag is renamed or removed.
+
+- New error code `out_of_memory`, in place of `too_large`, when a read needs more memory than the engine may use, or the system stops the engine for lack of memory. Its `memory_limit` field gives the engine's heap in bytes, and the message says to run large drawing reads one at a time. `too_large` now means only the size or entity cap.
+- New flag `--time-limit <seconds>`, on every command that starts the engine: from 1 to 3600, default 600.
+
+### All changes
+
+- The engine now runs under an address-space limit (`RLIMIT_AS`) of its heap, an eighth more and 256 MiB, besides its heap cap of 60% of the container's memory. It bounds everything the engine maps, so an over-large read fails alone with `out_of_memory` instead of taking memory from the rest of the container. gVisor enforces the limit. The collector's reservation is set to the heap, so it fits ([engine proof §7](docs/engine-proof.md#7-memory-and-time-limits-under-gvisor)).
+- The engine now writes its last error record when memory runs out partway through a record. Before, it could stop with no record, read as `engine_failed`. It also writes standard output as a plain file, not as the console, whose set-up needs memory at the first write.
+- The engine's time limit was 120 s even when `COMIS_DEADLINE` was later, and a large drawing under gVisor can need more. With `COMIS_DEADLINE` set the engine now runs until the deadline, at most an hour. Without it the limit is 600 s. A read that just fits a 5.5 GiB workbench took 177 s under gVisor. `--time-limit` sets the limit, and can only shorten a deadline.
+
 ## 0.2.6
 
 A private real-drawing check against 0.2.5 passed: on drawings without an array insert, every call gave byte for byte what 0.2.5 gave, apart from the version. Its drawings hold no array insert, so the array counting is covered by the tests only. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.

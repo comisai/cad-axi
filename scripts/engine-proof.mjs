@@ -301,7 +301,7 @@ run([
     'heap limit ends in a closed error, not a kill',
     heap.signal === null &&
       heap.status === 1 &&
-      last(heap).code === 'too_large',
+      last(heap).code === 'out_of_memory',
     report.measures.heap_limit.read,
   );
 }
@@ -368,6 +368,7 @@ const closed = new Set([
   'damaged',
   'unsupported',
   'too_large',
+  'out_of_memory',
   'timed_out',
   'encrypted',
 ]);
