@@ -32,6 +32,8 @@ It runs on Linux on x64 and arm64, with Node 22.18 or later and glibc 2.38 or la
 
 A TypeScript front end runs the commands. A small engine, compiled ahead of time from the MIT-licensed [ACadSharp](https://github.com/DomCR/ACadSharp) library, reads and writes the files. The front end starts the engine as a separate process, under a memory cap and a time limit, and does all measuring and formatting itself.
 
+A read that needs more memory than the engine may use fails alone with `out_of_memory`, whose `memory_limit` gives the engine's heap in bytes: run large drawing reads one at a time. The engine runs until `COMIS_DEADLINE` when it is set, at most an hour, and otherwise for 600 s. `--time-limit <seconds>` sets the limit, and can only shorten a deadline.
+
 ## A drawing is parsed once
 
 Parsing a large drawing takes seconds and about a gigabyte of memory, and a takeoff runs many commands on one file. So a reading command keeps what the engine read, and the next one on the same file uses that instead of parsing it again. The output is the same either way; `cad-axi info` says `cache: hit`, `miss` or `off`.

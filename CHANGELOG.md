@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.2.7
+
+Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. The memory and time limits were measured on made-up drawings under gVisor ([engine proof §7](docs/engine-proof.md#7-memory-and-time-limits-under-gvisor)). Drawings are written as before; only the error a write gives when memory runs out changes.
 
 ### Changed output that callers read
 
-For callers that parse results, such as the Comis drawing skills. No field or flag is renamed or removed.
+For callers that parse results, such as the Comis drawing skills. No field or flag is renamed or removed, but one error code is split: a caller that handles `too_large` should also handle `out_of_memory`. The details are in the list below.
 
-- New error code `out_of_memory`, in place of `too_large`, when a read needs more memory than the engine may use, or the system stops the engine for lack of memory. Its `memory_limit` field gives the engine's heap in bytes, and the message says to run large drawing reads one at a time. `too_large` now means only the size or entity cap.
-- New flag `--time-limit <seconds>`, on every command that starts the engine: from 1 to 3600, default 600.
+- New error code `out_of_memory`, in place of `too_large`, when a read needs more memory than the engine may use. It is also given, in place of `engine_failed`, when the system stops the engine for lack of memory. It has a new field, `memory_limit`: the engine's heap in bytes. The message says to run large drawing reads one at a time, never several at once. Exit code 1, as before.
+- `too_large` now means only the size or entity cap, or a picture or array over its limit. It is no longer given for memory.
+- The engine's time limit is now 600 s by default, where it was 120 s. With `COMIS_DEADLINE` set, the engine runs until the deadline, at most an hour, where it stopped at 120 s before. A read that ran out of time was refused `timed_out` at 120 s; it can now run on.
+- New flag `--time-limit <seconds>`, on every command that starts the engine: a whole number from 1 to 3600, default 600. It can only shorten a `COMIS_DEADLINE`. A value outside the range exits with a usage error.
 
 ### All changes
 
