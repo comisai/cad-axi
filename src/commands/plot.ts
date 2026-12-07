@@ -1,46 +1,69 @@
 // `plot` and `layouts`: a layout drawn as its plot draws it, and what each
-// layout's viewports show. A plot draws the layout's paper space, then each
-// viewport's model view, cut to the viewport and scaled by it, without the
-// layers frozen in that viewport, the layers that do not plot, and the
-// layers that are off or frozen. Colours and lineweights go through the
-// colour-dependent plot style table the layout names when the drawing's
-// folder holds it; otherwise the plot says it used screen colours. It never
-// picks a table the layout does not name.
+// layout's viewports show. A plot draws each viewport's model view, cut to
+// the viewport and scaled by it, then the layout's paper space over it,
+// without the layers frozen in that viewport, the layers that do not plot,
+// and the layers that are off or frozen. Colours and lineweights go through
+// the plot style table the layout names, colour-dependent (.ctb) or named
+// (.stb), when the drawing's folder holds it; otherwise the plot says it
+// used screen colours. It never picks a table the layout does not name.
+// Solid hatches plot filled and pattern hatches as their pattern lines;
+// lines plot with their linetype's dashes; text plots in the TrueType font
+// its style names when that font is found, else in the fonts the package
+// carries, right-to-left text in reading order. Whatever it cannot draw as
+// a CAD program would, it names in its output.
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import {
   type Drawing,
+  type Header,
   type LayoutInfo,
   type P2,
   type P3,
   spaceBlocks,
 } from '../model/drawing.ts';
-import { type Box, inBox } from '../model/geometry.ts';
-import { collectTexts } from '../model/texts.ts';
+import { type Box, ocs, then } from '../model/geometry.ts';
+import { collectTexts, type TextItem } from '../model/texts.ts';
 import { boxText, type ViewportView, viewportsOf } from '../model/viewports.ts';
-import { layerMap, walk } from '../model/world.ts';
+import { layerMap, type WorldItem, walk } from '../model/world.ts';
 import { countLine, listOutput, plural, type Row } from '../output/views.ts';
+import { bundledFonts, type Font, readFont } from '../picture/font.ts';
+import { dashOutline, patternSegments } from '../picture/pattern.ts';
 import {
+  type Fill,
+  type Group,
   type Ink,
-  type InkText,
+  layoutText,
+  moveText,
   type Page,
+  type PlacedText,
   type PlotStyleTable,
-  paperUnits,
   plotPdf,
   plotSvg,
   plotted,
-  readCtb,
+  readPlotStyles,
+  textBox,
 } from '../picture/plot.ts';
 import { outlinesOf } from '../picture/shapes.ts';
-import { clipShape, textIn } from '../picture/svg.ts';
+import { clipShape, placed, textIn } from '../picture/svg.ts';
 import { load, positiveInt, regionOf, resolvePath, str } from './common.ts';
 
-const MAX_POINTS = 2_000_000;
+const MAX_POINTS = 5_000_000;
+const MAX_POINTS_CAP = 20_000_000;
 /** A plot style table larger than this is not one. */
 const MAX_TABLE_BYTES = 1024 * 1024;
+/** A font file larger than this is not read. */
+const MAX_FONT_BYTES = 64 * 1024 * 1024;
+/** Pattern lines one hatch may draw before it is filled instead. */
+const MAX_HATCH_LINES = 200_000;
+/** Dashes one outline may break into before it is drawn whole. */
+const MAX_DASHES = 20_000;
+/** The width every line plots at when a layout plots no lineweights, in mm. */
+const HAIRLINE_MM = 0.1;
+/** A linetype whose pattern repeats in less than this on paper is drawn whole. */
+const FINEST_DASH_MM = 0.1;
 
 const isModel = (l: LayoutInfo) =>
   l.block.toLowerCase() === '*model_space' || l.name.toLowerCase() === 'model';
@@ -96,6 +119,65 @@ function viewportState(v: ViewportView): string | null {
   return why ? `cannot be plotted: ${why}` : null;
 }
 
+// --- Paper units --------------------------------------------------------
+
+/** Millimetres per drawing unit, by INSUNITS. */
+const INSUNITS_MM: Record<number, number> = {
+  1: 25.4,
+  2: 304.8,
+  4: 1,
+  5: 10,
+  6: 1000,
+  14: 100,
+};
+
+/**
+ * Millimetres on the sheet per paper-space unit. A layout with a page set
+ * up states its paper units and plot scale; one without plots its units as
+ * the drawing's own units.
+ */
+export function sheetUnits(
+  layout: LayoutInfo,
+  header: Header,
+): { mm: number; name: string } {
+  const setUp = (layout.paper_w ?? 0) > 0 && (layout.paper_h ?? 0) > 0;
+  if (setUp) {
+    const unit =
+      layout.paper_units === 0
+        ? { mm: 25.4, name: 'inches' }
+        : layout.paper_units === 2
+          ? { mm: 25.4 / 96, name: 'pixels' }
+          : { mm: 1, name: 'millimetres' };
+    const num = layout.scale_num ?? 1;
+    const den = layout.scale_den ?? 1;
+    const scale = num > 0 && den > 0 ? num / den : 1;
+    return {
+      mm: unit.mm * scale,
+      name:
+        scale === 1
+          ? `${unit.name}, the layout's page setup`
+          : `${unit.name} at ${r4(num)}:${r4(den)}, the layout's page setup`,
+    };
+  }
+  const own = INSUNITS_MM[header.insunits];
+  if (own)
+    return {
+      mm: own,
+      name: `${own === 25.4 ? 'inches' : own === 1 ? 'millimetres' : `${own} mm to a unit`}: the drawing's units, as the layout has no page set up`,
+    };
+  return header.measurement === 0
+    ? {
+        mm: 25.4,
+        name: 'inches: the drawing is imperial and states no units, and the layout has no page set up',
+      }
+    : {
+        mm: 1,
+        name: 'millimetres: the drawing is metric and states no units, and the layout has no page set up',
+      };
+}
+
+// --- Plot style tables --------------------------------------------------
+
 interface Styles {
   table: PlotStyleTable | null;
   /** What the colours are, for the output. */
@@ -143,10 +225,8 @@ function stylesOf(
   const where = extra
     ? "the drawing's folder or the --styles folder"
     : "the drawing's folder";
-  if (!/\.ctb$/i.test(name)) {
-    const kind = /\.stb$/i.test(name)
-      ? 'a named plot style table, which this tool does not read'
-      : 'not a colour-dependent plot style table';
+  if (!/\.(ctb|stb)$/i.test(name)) {
+    const kind = 'not a plot style table';
     return {
       table: null,
       note: `screen colours: the layout names ${name}, ${kind}`,
@@ -175,24 +255,471 @@ function stylesOf(
   let table: PlotStyleTable;
   try {
     if (statSync(path).size > MAX_TABLE_BYTES) throw new Error('too large');
-    table = readCtb(readFileSync(path));
+    table = readPlotStyles(readFileSync(path));
+    if (table.kind !== name.slice(-3).toLowerCase())
+      throw new Error('the wrong kind');
   } catch {
     throw new AxiError(
       'damaged',
-      `The layout plots with ${name}, and the file of that name in ${from} cannot be read as a plot style table. Replace it with the office's table, or move it away to plot in screen colours.`,
+      `The layout plots with ${name}, and the file of that name in ${from} cannot be read as a plot style table of its kind. Replace it with the office's table, or move it away to plot in screen colours.`,
     );
   }
   return {
     table,
-    note: `plot style table ${name}, from ${from}`,
+    note: `${table.kind === 'ctb' ? 'colour-dependent' : 'named'} plot style table ${name}, from ${from}`,
     found: `${name} (in ${from})`,
   };
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
+// --- Fonts --------------------------------------------------------------
 
-/** The box round every stroke point and text insertion point, or null. */
-function extents(inks: readonly Ink[], texts: readonly InkText[]): Box | null {
+interface Fonts {
+  /** Every font a text may be drawn in: the bundled ones first. */
+  all: Font[];
+  /** The fonts a style's text is drawn in, first choice first, as indexes. */
+  chain(style: string): number[];
+  /** Styles drawn in their own font, and those drawn in the bundled ones. */
+  report(): string;
+}
+
+/**
+ * The fonts of the drawing's text styles: a TrueType font a style names,
+ * from the drawing's folder or the --fonts folder, then the fonts the
+ * package carries for the characters it lacks.
+ */
+function fontsOf(d: Drawing, drawingPath: string, extra: string | null): Fonts {
+  const all = [...bundledFonts()];
+  const fallback = all.map((_, i) => i);
+  const byFile = new Map<string, number | string>();
+  const byStyle = new Map<string, number[]>();
+  const used = new Map<string, string>();
+  const styles = new Map(d.styles.map((s) => [s.name.toLowerCase(), s]));
+  const resolve = (style: string): number[] => {
+    const key = style.toLowerCase();
+    const known = byStyle.get(key);
+    if (known) return known;
+    const s = styles.get(key);
+    const file = s?.font ? basename(s.font.replace(/\\/g, '/')) : '';
+    let chain = fallback;
+    let why: string;
+    if (!s) why = 'no such style';
+    else if (s.kind !== 'ttf')
+      why = `${file || 'its font'} is a CAD shape font, which a PDF cannot embed`;
+    else {
+      const fileKey = file.toLowerCase();
+      let got = byFile.get(fileKey);
+      if (got === undefined) {
+        const path =
+          fileIn(dirname(drawingPath), file) ??
+          (extra ? fileIn(extra, file) : null);
+        if (!path)
+          got = `${file} is not in the drawing's folder${extra ? ' or the --fonts folder' : ''}`;
+        else
+          try {
+            if (statSync(path).size > MAX_FONT_BYTES)
+              throw new Error('too large');
+            all.push(readFont(readFileSync(path), file.replace(/\W/g, '')));
+            got = all.length - 1;
+          } catch (error) {
+            got = `${file} cannot be used: ${(error as Error).message}`;
+          }
+        byFile.set(fileKey, got);
+      }
+      if (typeof got === 'number') {
+        chain = [got, ...fallback];
+        why = '';
+      } else why = got;
+    }
+    byStyle.set(key, chain);
+    used.set(key, why);
+    return chain;
+  };
+  return {
+    all,
+    chain: resolve,
+    report: () => {
+      const own = [...byStyle.values()].filter((c) => c !== fallback).length;
+      // Why styles fall back, each reason once with how many styles it covers.
+      const reasons = new Map<string, number>();
+      for (const why of used.values())
+        if (why) reasons.set(why, (reasons.get(why) ?? 0) + 1);
+      const parts: string[] = [];
+      if (own) parts.push(`styles in their own TrueType font: ${own}`);
+      if (reasons.size) {
+        const listed = [...reasons.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([why, n]) => `${why} (${plural(n, 'style')})`);
+        parts.push(
+          `styles in the bundled Noto Sans and Noto Sans Hebrew: ${[...reasons.values()].reduce((a, b) => a + b, 0)}, as ${listed.slice(0, 8).join('; ')}${listed.length > 8 ? '; …' : ''}`,
+        );
+      }
+      return parts.join('; ') || 'no text';
+    },
+  };
+}
+
+// --- Drawing ------------------------------------------------------------
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/** What the plot drew in ways worth naming, for its output. */
+interface Tally {
+  solidFills: number;
+  patternLines: number;
+  gradients: number;
+  /** Pattern hatches drawn as fills: too dense, or no pattern stored. */
+  patternFills: number;
+  dashed: number;
+  /** Outlines drawn whole: dashes too fine or too many. */
+  undashed: number;
+  missingStyles: number;
+  missingChars: number;
+  missingTexts: number;
+  transparent: number;
+  masks: number;
+  /** Objects of kinds a plot draws and this tool does not, by kind. */
+  undrawn: Map<string, number>;
+}
+
+interface Source {
+  /** Drawing units to paper units. */
+  map: (p: readonly number[]) => P2;
+  /** Paper units per drawing unit. */
+  ratio: number;
+  /** Clip strokes to this box, in drawing units. */
+  clip: Box | null;
+  /** Multiplies a linetype's dashes: LTSCALE and PSLTSCALE. */
+  lineScale: number;
+}
+
+/** Kinds a CAD program plots that this tool leaves out, and names. */
+const UNDRAWN = new Set([
+  'IMAGE',
+  'WIPEOUT',
+  'OLE2FRAME',
+  'PDFUNDERLAY',
+  'DWFUNDERLAY',
+  'DGNUNDERLAY',
+]);
+
+/** Whether the box round some points meets a box. */
+function meets(points: readonly (readonly number[])[], b: Box): boolean {
+  let x0 = Number.POSITIVE_INFINITY;
+  let y0 = Number.POSITIVE_INFINITY;
+  let x1 = Number.NEGATIVE_INFINITY;
+  let y1 = Number.NEGATIVE_INFINITY;
+  for (const p of points) {
+    const x = p[0] ?? 0;
+    const y = p[1] ?? 0;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  return x0 <= b.x1 && x1 >= b.x0 && y0 <= b.y1 && y1 >= b.y0;
+}
+
+/** How an object plots: colour, width in paper units, opacity. */
+interface Pen {
+  color: string;
+  width: number;
+  alpha?: number;
+}
+
+class Sheet {
+  readonly groups: Group[] = [];
+  readonly tally: Tally = {
+    solidFills: 0,
+    patternLines: 0,
+    gradients: 0,
+    patternFills: 0,
+    dashed: 0,
+    undashed: 0,
+    missingStyles: 0,
+    missingChars: 0,
+    missingTexts: 0,
+    transparent: 0,
+    masks: 0,
+    undrawn: new Map(),
+  };
+  private points = 0;
+  /** Whether lines plot with their lineweights, or all thin. */
+  lineweights = true;
+  private readonly linetypes: Map<string, number[]>;
+
+  private readonly d: Drawing;
+  private readonly table: PlotStyleTable | null;
+  private readonly pageMm: number;
+  private readonly region: Box | null;
+  private readonly limit: number;
+  private readonly fonts: Fonts;
+
+  constructor(
+    d: Drawing,
+    table: PlotStyleTable | null,
+    pageMm: number,
+    region: Box | null,
+    limit: number,
+    fonts: Fonts,
+  ) {
+    this.d = d;
+    this.table = table;
+    this.pageMm = pageMm;
+    this.region = region;
+    this.limit = limit;
+    this.fonts = fonts;
+    this.linetypes = new Map(
+      d.linetypes.map((l) => [l.name.toLowerCase(), l.pattern]),
+    );
+  }
+
+  private count(n: number) {
+    this.points += n;
+    if (this.points > this.limit)
+      throw new AxiError(
+        'too_large',
+        `The plot would hold more than ${this.limit} points. Plot part of the sheet with --region x0,y0,x1,y1 in paper units.`,
+        { points: this.points, limit: this.limit },
+      );
+  }
+
+  private style(
+    color: number,
+    rgb: string | undefined,
+    lw: number,
+    pstyle: string | undefined,
+    tr = 0,
+  ): Pen {
+    const p = plotted(this.table, color, rgb, lw, pstyle);
+    if (!p.found) this.tally.missingStyles++;
+    const width = (this.lineweights ? p.mm : HAIRLINE_MM) / this.pageMm;
+    if (!(tr > 0)) return { color: p.color, width };
+    this.tally.transparent++;
+    return { color: p.color, width, alpha: 1 - Math.min(90, tr) / 100 };
+  }
+
+  private stroke(g: Group, s: Ink) {
+    const parts = this.region
+      ? clipShape(
+          {
+            points: s.points.map((p) => [p[0], p[1], 0] as P3),
+            closed: s.closed,
+            color: s.color,
+          },
+          this.region,
+        ).map((c) => ({
+          ...s,
+          closed: c.closed,
+          points: c.points.map((p) => [p[0], p[1]] as P2),
+        }))
+      : [s];
+    for (const part of parts) {
+      this.count(part.points.length);
+      g.inks.push(part);
+    }
+  }
+
+  private fill(g: Group, f: Fill) {
+    if (this.region) {
+      const r = this.region;
+      const pts = f.rings.flat();
+      if (
+        !pts.some((p) => p[0] >= r.x0 && p[0] <= r.x1) ||
+        !pts.some((p) => p[1] >= r.y0 && p[1] <= r.y1)
+      )
+        return;
+    }
+    this.count(f.rings.reduce((n, r) => n + r.length, 0));
+    g.fills.push(f);
+  }
+
+  /** The dashes of a linetype, in drawing units, or null for a whole line. */
+  private dashes(item: WorldItem, src: Source): number[] | null {
+    const pattern = this.linetypes.get(item.linetype.toLowerCase());
+    if (!pattern?.length || !pattern.some((v) => v < 0)) return null;
+    const scale = src.lineScale * (item.e.lts ?? 1);
+    if (!(scale > 0)) return null;
+    const dashes = pattern.map((v) => v * scale);
+    const period = dashes.reduce((s, v) => s + Math.abs(v), 0);
+    if (period * src.ratio * this.pageMm < FINEST_DASH_MM) {
+      this.tally.undashed++;
+      return null;
+    }
+    return dashes;
+  }
+
+  /** Strokes of an outline in drawing units, cut to the view and dashed. */
+  private outline(
+    g: Group,
+    points: P3[],
+    closed: boolean,
+    dashes: number[] | null,
+    src: Source,
+    ink: Pen,
+  ) {
+    const pieces = src.clip
+      ? clipShape({ points, closed, color: ink.color }, src.clip)
+      : [{ points, closed, color: ink.color }];
+    for (const piece of pieces) {
+      let parts: P3[][] = [piece.points];
+      let shut = piece.closed;
+      if (dashes) {
+        const cut = dashOutline(piece.points, piece.closed, dashes, MAX_DASHES);
+        if (cut) {
+          parts = cut;
+          shut = false;
+        } else this.tally.undashed++;
+      }
+      for (const part of parts)
+        this.stroke(g, {
+          points: part.map(src.map),
+          closed: shut,
+          ...ink,
+        });
+    }
+  }
+
+  /** A hatch: a fill, or its pattern lines, never its boundary. */
+  private hatch(g: Group, item: WorldItem, src: Source, ink: Pen) {
+    const e = item.e;
+    const m = then(ocs(e.n), item.m);
+    const loops = (e.loops ?? []).filter((l) => l.length >= 3);
+    if (!loops.length) return;
+    const rings = loops.map((l) => placed(l, m, e.elev ?? 0));
+    // A hatch wholly outside the view draws nothing there.
+    if (src.clip && !meets(rings.flat(), src.clip)) return;
+    const asFill = () =>
+      this.fill(g, {
+        rings: rings.map((r) => r.map(src.map)),
+        color: ink.color,
+        ...(ink.alpha === undefined ? {} : { alpha: ink.alpha }),
+      });
+    if (e.solid || e.gradient) {
+      if (e.gradient) this.tally.gradients++;
+      else this.tally.solidFills++;
+      asFill();
+      return;
+    }
+    const segments = e.plines?.length
+      ? patternSegments(loops, e.plines, MAX_HATCH_LINES)
+      : null;
+    if (!segments) {
+      this.tally.patternFills++;
+      asFill();
+      return;
+    }
+    this.tally.patternLines++;
+    for (const [a, b] of segments) {
+      const pts = placed([a, b], m, e.elev ?? 0);
+      const pieces = src.clip
+        ? clipShape({ points: pts, closed: false, color: ink.color }, src.clip)
+        : [{ points: pts, closed: false }];
+      for (const piece of pieces)
+        this.stroke(g, {
+          points: piece.points.map(src.map),
+          closed: false,
+          ...ink,
+        });
+    }
+  }
+
+  /** Draw one entity of a space onto a group. */
+  item(g: Group, item: WorldItem, src: Source): number {
+    const e = item.e;
+    if (UNDRAWN.has(e.kind)) {
+      this.tally.undrawn.set(e.kind, (this.tally.undrawn.get(e.kind) ?? 0) + 1);
+      return 0;
+    }
+    const ink = this.style(item.color, item.rgb, item.lw, item.pstyle, item.tr);
+    if (e.kind === 'HATCH') {
+      this.hatch(g, item, src, ink);
+      return 1;
+    }
+    if (e.kind === 'SOLID' && e.pts) {
+      const [o] = outlinesOf(item);
+      if (o && (!src.clip || meets(o.points, src.clip)))
+        this.fill(g, {
+          rings: [o.points.map(src.map)],
+          color: ink.color,
+          ...(ink.alpha === undefined ? {} : { alpha: ink.alpha }),
+        });
+      return 1;
+    }
+    const outlines = outlinesOf(item);
+    const dashes = outlines.length ? this.dashes(item, src) : null;
+    if (dashes) this.tally.dashed++;
+    for (const o of outlines)
+      this.outline(g, o.points, o.closed, dashes, src, ink);
+    return outlines.length;
+  }
+
+  /** Lay out a text in its style's fonts and place it on a group. */
+  text(g: Group, t: TextItem, src: Source): boolean {
+    if (!(t.height > 0) || !t.text.trim()) return false;
+    const chain = this.fonts.chain(t.style);
+    const fonts = chain.map((i) => this.fonts.all[i] as Font);
+    const style = this.d.styles.find(
+      (s) => s.name.toLowerCase() === t.style.toLowerCase(),
+    );
+    const ink = this.style(t.color, t.rgb, t.lw ?? -3, t.pstyle);
+    const laid = layoutText(
+      {
+        text: t.text,
+        at: [t.at[0], t.at[1]],
+        ...(t.align ? { align: [t.align[0], t.align[1]] as P2 } : {}),
+        height: t.height,
+        rotation: t.rotation,
+        halign: t.halign,
+        valign: t.valign,
+        attach: t.attach,
+        width: t.width,
+        wf: t.wf ?? (t.kind === 'MTEXT' ? style?.width : undefined),
+        mtext: t.kind === 'MTEXT',
+        mask: t.mask?.scale,
+      },
+      fonts,
+      ink.color,
+    );
+    if (laid.missing) {
+      this.tally.missingChars += laid.missing;
+      this.tally.missingTexts++;
+    }
+    const placedText: PlacedText = moveText(
+      {
+        ...laid.text,
+        lines: laid.text.lines.map((l) => ({
+          ...l,
+          runs: l.runs.map((r) => ({ ...r, font: chain[r.font] as number })),
+        })),
+      },
+      (p) => src.map(p),
+      src.ratio,
+    );
+    if (this.region) {
+      const b = textBox(placedText);
+      const r = this.region;
+      if (b.x1 < r.x0 || b.x0 > r.x1 || b.y1 < r.y0 || b.y0 > r.y1)
+        return false;
+    }
+    if (laid.frame && t.mask) {
+      const color = t.mask.window
+        ? '#ffffff'
+        : this.style(t.mask.color, t.mask.rgb, -3, t.pstyle).color;
+      g.masks ??= [];
+      g.masks.push({
+        rings: [laid.frame.map((p) => src.map(p))],
+        color,
+      });
+      this.tally.masks++;
+    }
+    g.texts.push(placedText);
+    return true;
+  }
+}
+
+/** The box round everything drawn, or null. */
+function extents(groups: readonly Group[]): Box | null {
   const b = {
     x0: Number.POSITIVE_INFINITY,
     y0: Number.POSITIVE_INFINITY,
@@ -206,8 +733,15 @@ function extents(inks: readonly Ink[], texts: readonly InkText[]): Box | null {
     b.x1 = Math.max(b.x1, p[0]);
     b.y1 = Math.max(b.y1, p[1]);
   };
-  for (const s of inks) for (const p of s.points) see(p);
-  for (const t of texts) see(t.at);
+  for (const g of groups) {
+    for (const s of g.inks) for (const p of s.points) see(p);
+    for (const f of g.fills) for (const r of f.rings) for (const p of r) see(p);
+    for (const t of g.texts) {
+      const tb = textBox(t);
+      see([tb.x0, tb.y0]);
+      see([tb.x1, tb.y1]);
+    }
+  }
   if (!Number.isFinite(b.x0)) return null;
   if (b.x1 === b.x0) b.x1 = b.x0 + 1;
   if (b.y1 === b.y0) b.y1 = b.y0 + 1;
@@ -234,6 +768,49 @@ function notPlotted(d: Drawing): string | null {
     : out.join(', ');
 }
 
+/** Counts as `label: n` items, for what the plot drew and how. */
+const counted = (items: Array<[string, number]>): string | null => {
+  const shown = items.filter(([, n]) => n > 0).map(([l, n]) => `${l}: ${n}`);
+  return shown.length ? shown.join('; ') : null;
+};
+
+function tallyLines(t: Tally, styles: Styles, format: 'pdf' | 'svg') {
+  return {
+    hatches: counted([
+      ['solid, filled', t.solidFills],
+      ['pattern, drawn as its pattern lines', t.patternLines],
+      ['gradient, filled in its colour without the gradient', t.gradients],
+      [
+        'pattern, filled in its colour as the pattern is too dense to draw or not stored',
+        t.patternFills,
+      ],
+    ]),
+    linetypes: counted([
+      ["drawn with their linetype's dashes", t.dashed],
+      [
+        `drawn whole, as the dashes are finer than ${FINEST_DASH_MM} mm on paper or too many`,
+        t.undashed,
+      ],
+    ]),
+    transparency: counted([
+      ['objects plotted with their transparency', t.transparent],
+    ]),
+    masks: counted([['text backgrounds drawn', t.masks]]),
+    not_drawn: t.undrawn.size
+      ? `${[...t.undrawn.entries()].map(([k, n]) => `${k}: ${n}`).join('; ')}: raster images, wipeouts, OLE objects and underlays are not plotted`
+      : null,
+    colors:
+      t.missingStyles && styles.table?.kind === 'stb'
+        ? `${styles.note}; objects that name a plot style the table lacks, plotted in their own colour and lineweight: ${t.missingStyles}`
+        : styles.note,
+    missing: t.missingTexts
+      ? format === 'pdf'
+        ? `texts: ${t.missingTexts}, characters: ${t.missingChars}, that no embedded font has; they are left out, never drawn as ?`
+        : `texts: ${t.missingTexts}, characters: ${t.missingChars}, that the bundled fonts lack; an SVG viewer draws them only if its own fonts have them`
+      : null,
+  };
+}
+
 export async function plot(input: CommandInput): Promise<string> {
   const file = input.positionals[0];
   if (!file) throw usage('Missing <file>.');
@@ -252,8 +829,14 @@ export async function plot(input: CommandInput): Promise<string> {
       '--layout <name> is required: the layout to plot. Run `cad-axi layouts <file>` to list them.',
     );
   const stylesFolder = str(input.values, 'styles');
+  const fontsFolder = str(input.values, 'fonts');
   const region = regionOf(input.values);
-  const limit = positiveInt(input.values, 'max-points', MAX_POINTS, MAX_POINTS);
+  const limit = positiveInt(
+    input.values,
+    'max-points',
+    MAX_POINTS,
+    MAX_POINTS_CAP,
+  );
   const { drawing: d, path: drawingPath } = await load(input, file, true);
   const layout = pickLayout(d, wanted);
   const views = modelViews(viewportsOf(d), layout);
@@ -271,45 +854,24 @@ export async function plot(input: CommandInput): Promise<string> {
     stylesFolder ? resolvePath(input.io, stylesFolder) : null,
     true,
   );
-  const units = paperUnits(layout.paper_units);
+  const units = sheetUnits(layout, d.header);
+  const fonts = fontsOf(
+    d,
+    drawingPath,
+    fontsFolder ? resolvePath(input.io, fontsFolder) : null,
+  );
+  const sheet = new Sheet(
+    d,
+    styles.table,
+    units.mm,
+    region ?? null,
+    limit,
+    fonts,
+  );
+  sheet.lineweights = layout.plot_styles !== false || layout.plot_lw !== false;
   const layers = layerMap(d);
   const plots = (layer: string) => layers.get(layer)?.plot !== false;
-  const ink = (index: number, rgb: string | undefined, lw: number) => {
-    const p = plotted(styles.table, index, rgb, lw);
-    return { color: p.color, width: p.mm / units.mm };
-  };
-
-  const inks: Ink[] = [];
-  const texts: InkText[] = [];
-  let points = 0;
-  const add = (s: Ink) => {
-    for (const part of region
-      ? clipShape(
-          {
-            points: s.points.map((p) => [p[0], p[1], 0] as P3),
-            closed: s.closed,
-            color: s.color,
-          },
-          region,
-        ).map((c) => ({
-          ...s,
-          closed: c.closed,
-          points: c.points.map((p) => [p[0], p[1]] as P2),
-        }))
-      : [s]) {
-      points += part.points.length;
-      if (points > limit)
-        throw new AxiError(
-          'too_large',
-          `The plot would hold more than ${limit} points. Plot part of the sheet with --region x0,y0,x1,y1 in paper units.`,
-          { points, limit },
-        );
-      inks.push(part);
-    }
-  };
-  const addText = (t: InkText) => {
-    if (!region || inBox(region, t.at[0], t.at[1])) texts.push(t);
-  };
+  const ltscale = d.header.ltscale > 0 ? d.header.ltscale : 1;
 
   // Viewports first, then paper space over them, as a layout plots.
   const model = spaceBlocks(d, 'model');
@@ -333,38 +895,29 @@ export async function plot(input: CommandInput): Promise<string> {
     const centre = v.centre as P2;
     const cx = (paper.x0 + paper.x1) / 2;
     const cy = (paper.y0 + paper.y1) / 2;
-    const toPaper = (p: readonly number[]): P2 => [
-      cx + ((p[0] ?? 0) - centre[0]) * ratio,
-      cy + ((p[1] ?? 0) - centre[1]) * ratio,
-    ];
+    const src: Source = {
+      map: (p) => [
+        cx + ((p[0] ?? 0) - centre[0]) * ratio,
+        cy + ((p[1] ?? 0) - centre[1]) * ratio,
+      ],
+      ratio,
+      clip: viewBox,
+      // With PSLTSCALE, dashes are as long on paper in every viewport.
+      lineScale: layout.psltscale === false ? ltscale : ltscale / ratio,
+    };
+    const group: Group = { clip: paper, fills: [], inks: [], texts: [] };
     const frozen = new Set(v.e.frozen ?? []);
     let shapes = 0;
     for (const item of walk(d, model, { dimensions: true, frozen })) {
       if (item.hidden || !plots(item.layer)) continue;
-      const style = ink(item.color, item.rgb, item.lw);
-      for (const o of outlinesOf(item))
-        for (const part of clipShape({ ...o, color: style.color }, viewBox)) {
-          shapes++;
-          add({
-            points: part.points.map(toPaper),
-            closed: part.closed,
-            color: style.color,
-            width: style.width,
-          });
-        }
+      shapes += sheet.item(group, item, src);
     }
     let shown = 0;
     for (const t of collectTexts(d, model, { dimensions: true, frozen })) {
       if (t.hidden || !plots(t.layer) || !textIn(t, viewBox)) continue;
-      shown++;
-      addText({
-        at: toPaper(t.at),
-        height: t.height * ratio,
-        rotation: t.rotation,
-        text: t.text,
-        color: ink(t.color, t.rgb, -3).color,
-      });
+      if (sheet.text(group, t, src)) shown++;
     }
+    sheet.groups.push(group);
     rows.push({
       id: v.e.id ?? null,
       scale: v.scale ?? null,
@@ -381,10 +934,16 @@ export async function plot(input: CommandInput): Promise<string> {
       .filter((v) => v.paperView)
       .map((v) => v.e),
   );
+  const paperSrc: Source = {
+    map: (p) => [p[0] ?? 0, p[1] ?? 0],
+    ratio: 1,
+    clip: null,
+    lineScale: ltscale,
+  };
+  const paperGroup: Group = { fills: [], inks: [], texts: [] };
   let paperShapes = 0;
   for (const item of walk(d, [layout.block], { dimensions: true })) {
     if (item.hidden || !plots(item.layer)) continue;
-    const style = ink(item.color, item.rgb, item.lw);
     const e = item.e;
     if (e.kind === 'VIEWPORT') {
       // A viewport's frame plots on its layer; the paper view has none.
@@ -392,7 +951,14 @@ export async function plot(input: CommandInput): Promise<string> {
       const [x, y] = e.c ?? [];
       if (x === undefined || y === undefined || !e.w || !e.ht) continue;
       paperShapes++;
-      add({
+      const p = plotted(
+        styles.table,
+        item.color,
+        item.rgb,
+        item.lw,
+        item.pstyle,
+      );
+      paperGroup.inks.push({
         points: [
           [x - e.w / 2, y - e.ht / 2],
           [x + e.w / 2, y - e.ht / 2],
@@ -400,48 +966,36 @@ export async function plot(input: CommandInput): Promise<string> {
           [x - e.w / 2, y + e.ht / 2],
         ],
         closed: true,
-        ...style,
+        color: p.color,
+        width: p.mm / units.mm,
       });
       continue;
     }
-    for (const o of outlinesOf(item)) {
-      paperShapes++;
-      add({
-        points: o.points.map((p) => [p[0], p[1]] as P2),
-        closed: o.closed,
-        ...style,
-      });
-    }
+    paperShapes += sheet.item(paperGroup, item, paperSrc);
   }
   let paperTexts = 0;
   for (const t of collectTexts(d, [layout.block], { dimensions: true })) {
     if (t.hidden || !plots(t.layer)) continue;
-    paperTexts++;
-    addText({
-      at: [t.at[0], t.at[1]],
-      height: t.height,
-      rotation: t.rotation,
-      text: t.text,
-      color: ink(t.color, t.rgb, -3).color,
-    });
+    if (sheet.text(paperGroup, t, paperSrc)) paperTexts++;
   }
+  sheet.groups.push(paperGroup);
 
-  const box = region ?? extents(inks, texts);
+  const box = region ?? extents(sheet.groups);
   if (!box)
     throw new AxiError(
       'not_found',
       'The layout plots nothing: its paper space and viewports show no layer that plots.',
     );
-  const page: Page = { box, mm: units.mm, unit: units.unit };
+  const page: Page = { box, mm: units.mm };
   let bytes: Buffer | string;
-  let missing = 0;
   let fitted = false;
+  let embedded: string[] = [];
   if (format === 'pdf') {
-    const pdf = plotPdf(inks, texts, page);
+    const pdf = plotPdf(sheet.groups, page, fonts.all);
     bytes = pdf.bytes;
-    missing = pdf.missing;
     fitted = pdf.fitted;
-  } else bytes = plotSvg(inks, texts, page);
+    embedded = pdf.fonts;
+  } else bytes = plotSvg(sheet.groups, page);
   const path = resolvePath(input.io, out);
   try {
     writeFileSync(path, bytes, {
@@ -462,6 +1016,11 @@ export async function plot(input: CommandInput): Promise<string> {
   const w = r2((box.x1 - box.x0) * units.mm);
   const h = r2((box.y1 - box.y0) * units.mm);
   const plottedViews = rows.filter((r) => r.state === null).length;
+  const told = tallyLines(sheet.tally, styles, format);
+  const fontNote =
+    format === 'pdf'
+      ? `${embedded.length ? `embedded ${embedded.join(', ')}` : 'none embedded'}; ${fonts.report()}`
+      : `named, not embedded: an SVG viewer draws the text in its own fonts; ${fonts.report()}`;
   return listOutput({
     key: 'viewports',
     summary: `${plural(plottedViews, 'viewport')} plotted on layout ${layout.name}`,
@@ -471,12 +1030,19 @@ export async function plot(input: CommandInput): Promise<string> {
       page: `${w} x ${h} mm, ${region ? 'the --region box' : 'the extents of what the layout plots'}${fitted ? '; made smaller to fit the largest PDF page' : ''}`,
       page_box: boxText(box),
       paper_units: units.name,
-      colors: styles.note,
+      colors: told.colors,
       paper: `${plural(paperShapes, 'shape')}, ${plural(paperTexts, 'text')}`,
       not_plotted: notPlotted(d),
-      texts_missing_characters: missing
-        ? `${plural(missing, 'text')} hold characters the PDF's built-in font lacks, shown as ?: plot to .svg to keep them`
-        : null,
+      fonts: fontNote,
+      texts_missing_characters: told.missing,
+      hatches: told.hatches,
+      linetypes: told.linetypes,
+      transparency: told.transparency,
+      text_backgrounds: told.masks,
+      not_drawn: told.not_drawn,
+      lineweights: sheet.lineweights
+        ? null
+        : `all lines plot ${HAIRLINE_MM} mm wide: the layout plots neither lineweights nor plot styles`,
     },
     rows,
     columns: ['id', 'scale', 'model_box', 'frozen', 'shapes', 'texts', 'state'],
@@ -506,7 +1072,11 @@ export async function layouts(input: CommandInput): Promise<string> {
       name: l.name,
       viewports: own.length,
       plot_styles: stylesOf(l, path, extra, false).found,
-      paper_units: paperUnits(l.paper_units).name,
+      paper_units: sheetUnits(l, d.header).name,
+      paper:
+        (l.paper_w ?? 0) > 0 && (l.paper_h ?? 0) > 0
+          ? `${r2(l.paper_w as number)} x ${r2(l.paper_h as number)} mm`
+          : null,
     });
     for (const v of own)
       rows.push({

@@ -20,8 +20,12 @@ export interface WorldItem {
   color: number;
   /** The true colour, by layer and block resolved, when there is one. */
   rgb?: string;
+  /** The named plot style, by layer and block resolved, when there is one. */
+  pstyle?: string;
   /** Hundredths of a millimetre, by layer and block resolved; -3 the default. */
   lw: number;
+  /** Transparency in percent, by layer and block resolved: 0 opaque. */
+  tr: number;
   /** 0 for an entity of the space itself. */
   depth: number;
   /** The handle of the space's insert this entity lies in, or null. */
@@ -87,7 +91,9 @@ export function* walk(
       linetype: string;
       color: number;
       rgb: string | undefined;
+      pstyle: string | undefined;
       lw: number;
+      tr: number;
       frozen: boolean;
     } | null,
     depth: number,
@@ -123,6 +129,18 @@ export function* walk(
             : e.color === 0
               ? undefined
               : e.rgb;
+      const pstyle =
+        e.pstyle === 'ByBlock'
+          ? parent?.pstyle
+          : e.pstyle === undefined
+            ? layerInfo?.pstyle
+            : e.pstyle;
+      const tr =
+        e.tr === 100
+          ? (parent?.tr ?? 0)
+          : e.tr === undefined
+            ? (layerInfo?.tr ?? 0)
+            : e.tr;
       const lw =
         e.lw === -2 && parent
           ? parent.lw
@@ -138,7 +156,9 @@ export function* walk(
         linetype,
         color,
         ...(rgb ? { rgb } : {}),
+        ...(pstyle ? { pstyle } : {}),
         lw,
+        tr,
         depth,
         insert,
         block,
@@ -168,7 +188,9 @@ export function* walk(
         linetype,
         color,
         rgb,
+        pstyle,
         lw,
+        tr,
         frozen: (parent?.frozen ?? false) || frozen(layer),
       };
       const top = insert ?? e.h;

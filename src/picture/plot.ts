@@ -1,12 +1,15 @@
-// A plotted sheet as SVG or PDF, at its paper size, and the colour-dependent
-// plot style table (.ctb) that maps each colour index to the colour and
-// lineweight it plots with. Nothing from the file goes into either but
-// numbers and escaped text: no links, scripts, images or embedded fonts.
+// A plotted sheet as SVG or PDF, at its paper size, and the plot style
+// tables that map each object to the colour and lineweight it plots with:
+// colour-dependent (.ctb), by colour index, and named (.stb), by the plot
+// style name of the object or its layer. Nothing from the file goes into
+// either output but numbers, escaped text and the fonts text is drawn in:
+// no links, scripts or images.
 
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { P2 } from '../model/drawing.ts';
 import type { Box } from '../model/geometry.ts';
-import { aciColor } from './svg.ts';
+import { visualOrder } from './bidi.ts';
+import type { Font } from './font.ts';
 
 /** A stroke on the sheet, in paper units. */
 export interface Ink {
@@ -16,35 +19,104 @@ export interface Ink {
   color: string;
   /** Line width in paper units. */
   width: number;
+  /** Opacity, 0 to 1; absent when opaque. */
+  alpha?: number;
 }
 
-/** Text on the sheet, in paper units. */
-export interface InkText {
-  at: P2;
-  height: number;
+/** A filled area on the sheet: rings filled by the even-odd rule. */
+export interface Fill {
+  rings: P2[][];
+  color: string;
+  /** Opacity, 0 to 1; absent when opaque. */
+  alpha?: number;
+}
+
+/** A run of glyphs of one font along a text line. */
+export interface GlyphRun {
+  /** Index into the fonts the plot was given. */
+  font: number;
+  gids: number[];
+  /** The character each glyph draws, for copying text out of the PDF. */
+  chars: string[];
+  /** Where the run starts along the line, in the text's units. */
+  offset: number;
+}
+
+/** A line of text placed on the sheet. */
+export interface TextLine {
+  /** The left end of its baseline, as drawn. */
+  origin: P2;
+  /** The line in drawing order, left to right. */
+  visual: string;
+  runs: GlyphRun[];
+  /** Its drawn length. */
+  width: number;
+}
+
+export interface PlacedText {
+  color: string;
+  /** Em size. */
+  size: number;
+  /** Horizontal scale: the width factor. */
+  hscale: number;
   /** Radians. */
   rotation: number;
-  text: string;
-  color: string;
+  lines: TextLine[];
+}
+
+/** What one viewport, or paper space, draws; a viewport is clipped to its box. */
+export interface Group {
+  clip?: Box;
+  fills: Fill[];
+  inks: Ink[];
+  /** Text backgrounds: over the lines, under the text. */
+  masks?: Fill[];
+  texts: PlacedText[];
 }
 
 export interface Page {
   box: Box;
-  /** Millimetres per paper unit: 25.4 for inches. */
+  /** Millimetres per paper unit. */
   mm: number;
-  /** The SVG length unit of a paper unit. */
-  unit: 'mm' | 'in' | 'px';
 }
 
-/** Paper units as a layout states them: 0 inches, 1 millimetres, 2 pixels. */
-export function paperUnits(code: number | undefined): {
-  mm: number;
-  unit: Page['unit'];
-  name: string;
-} {
-  if (code === 0) return { mm: 25.4, unit: 'in', name: 'inches' };
-  if (code === 2) return { mm: 25.4 / 96, unit: 'px', name: 'pixels' };
-  return { mm: 1, unit: 'mm', name: 'millimetres' };
+// --- Colours ----------------------------------------------------------------
+
+/** The 256 colours of the colour index, as a CAD program shows them. */
+const ACI = [
+  '000000ff0000ffff0000ff0000ffff0000ffff00ffffffff808080c0c0c0ff0000ff7f7f',
+  'a50000a552527f00007f3f3f4c00004c2626260000261313ff3f00ff9f7fa52900a56752',
+  '7f1f007f4f3f4c13004c2f26260900261713ff7f00ffbf7fa55200a57c527f3f007f5f3f',
+  '4c26004c3926261300261c13ffbf00ffdf7fa57c00a591527f5f007f6f3f4c39004c4226',
+  '261c00262113ffff00ffff7fa5a500a5a5527f7f007f7f3f4c4c004c4c26262600262613',
+  'bfff00dfff7f7ca50091a5525f7f006f7f3f394c00424c261c26002126137fff00bfff7f',
+  '52a5007ca5523f7f005f7f3f264c00394c261326001c26133fff009fff7f29a50067a552',
+  '1f7f004f7f3f134c002f4c2609260017261300ff007fff7f00a50052a552007f003f7f3f',
+  '004c00264c2600260013261300ff3f7fff9f00a52952a567007f1f3f7f4f004c13264c2f',
+  '00260913581700ff7f7fffbf00a55252a57c007f3f3f7f5f004c26264c3900261313581c',
+  '00ffbf7fffdf00a57c52a591007f5f3f7f6f004c39264c4200261c13585800ffff7fffff',
+  '00a5a552a5a5007f7f3f7f7f004c4c264c4c00262613585800bfff7fdfff007ca55291a5',
+  '005f7f3f6f7f00394c26427e001c26135858007fff7fbfff0052a5527ca5003f7f3f5f7f',
+  '00264c26397e001326131c58003fff7f9fff0029a55267a5001f7f3f4f7f00134c262f7e',
+  '0009261317580000ff7f7fff0000a55252a500007f3f3f7f00004c26267e000026131358',
+  '3f00ff9f7fff2900a56752a51f007f4f3f7f13004c2f267e0900261713587f00ffbf7fff',
+  '5200a57c52a53f007f5f3f7f26004c39267e1300261c1358bf00ffdf7fff7c00a59152a5',
+  '5f007f6f3f7f39004c42264c1c0026581358ff00ffff7fffa500a5a552a57f007f7f3f7f',
+  '4c004c4c264c260026581358ff00bfff7fdfa5007ca552917f005f7f3f6f4c00394c2642',
+  '26001c581358ff007fff7fbfa50052a5527c7f003f7f3f5f4c00264c263926001358131c',
+  'ff003fff7f9fa50029a552677f001f7f3f4f4c00134c262f260009581317000000656565',
+  '666666999999ccccccffffff',
+].join('');
+
+/**
+ * The colour an object plots in without a plot style table: its true
+ * colour, else its colour index. White (7) plots black on white paper.
+ */
+export function plotColor(index: number, rgb?: string): string {
+  if (rgb && /^#[0-9a-f]{6}$/i.test(rgb)) return rgb.toLowerCase();
+  const i = index >= 1 && index <= 255 ? index : 7;
+  if (i === 7) return '#000000';
+  return `#${ACI.slice(i * 6, i * 6 + 6)}`;
 }
 
 // --- Plot style tables -----------------------------------------------------
@@ -60,8 +132,11 @@ export interface PlotStyle {
 }
 
 export interface PlotStyleTable {
-  /** By colour index, 1 to 255. */
+  kind: 'ctb' | 'stb';
+  /** .ctb: by colour index, 1 to 255. */
   styles: Map<number, PlotStyle>;
+  /** .stb: by style name, lower case. */
+  named: Map<string, PlotStyle>;
 }
 
 /** The lineweights a table refers to by index when it lists none of its own. */
@@ -72,6 +147,8 @@ const LINEWEIGHTS = [
 
 /** The two values a table writes for "use the object's colour". */
 const OBJECT_COLORS = new Set([-1, -1006632961]);
+const MAX_TEXT = 8 * 1024 * 1024;
+
 /**
  * The compressed text starts after a 48-byte title and three 4-byte numbers;
  * some writers store the numbers in 8 bytes each. The stream is found by its
@@ -86,7 +163,6 @@ function streamStart(bytes: Buffer): number {
   }
   throw new Error('no compressed text');
 }
-const MAX_TEXT = 8 * 1024 * 1024;
 
 type Tree = Map<string, string | Tree>;
 
@@ -125,14 +201,36 @@ const int = (v: string | Tree | undefined): number | undefined => {
   return Number(v);
 };
 
+function styleOf(v: Tree, weights: readonly number[]): PlotStyle {
+  const color = int(v.get('mode_color')) ?? int(v.get('color')) ?? -1;
+  const policy = int(v.get('color_policy')) ?? 1;
+  const weight = weights[int(v.get('lineweight')) ?? 0];
+  const screen = int(v.get('screen')) ?? 100;
+  const style: PlotStyle = {
+    screen: Math.min(100, Math.max(0, screen)),
+    grayscale: (policy & 2) !== 0,
+  };
+  if (!OBJECT_COLORS.has(color)) {
+    const c = color >>> 0;
+    style.rgb = [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
+  }
+  if (weight !== undefined && weight > 0) style.lineweight = weight;
+  return style;
+}
+
 /**
- * Read a colour-dependent plot style table. Throws when the bytes are not
- * one: the caller refuses rather than plot with a table it misread.
+ * Read a plot style table, colour-dependent (.ctb) or named (.stb). Throws
+ * when the bytes are not one: the caller refuses rather than plot with a
+ * table it misread.
  */
-export function readCtb(bytes: Buffer): PlotStyleTable {
+export function readPlotStyles(bytes: Buffer): PlotStyleTable {
   const head = bytes.subarray(0, 48).toString('latin1');
-  if (!/^PIAFILEVERSION_2\.0,CTBVER1,compress/.test(head))
-    throw new Error('not a colour-dependent plot style table');
+  const kind = /^PIAFILEVERSION_2\.0,CTBVER1,compress/.test(head)
+    ? 'ctb'
+    : /^PIAFILEVERSION_2\.0,STBVER1,compress/.test(head)
+      ? 'stb'
+      : null;
+  if (!kind) throw new Error('not a plot style table');
   let text = inflateSync(bytes.subarray(streamStart(bytes)), {
     maxOutputLength: MAX_TEXT,
   }).toString('latin1');
@@ -150,27 +248,21 @@ export function readCtb(bytes: Buffer): PlotStyleTable {
   const plotStyles = tree.get('plot_style');
   if (!(plotStyles instanceof Map)) throw new Error('no plot styles');
   const styles = new Map<number, PlotStyle>();
+  const named = new Map<string, PlotStyle>();
   for (const [k, v] of plotStyles) {
     const index = Number(k);
     if (!(v instanceof Map) || !Number.isInteger(index)) continue;
-    if (index < 0 || index > 254) continue;
-    const color = int(v.get('mode_color')) ?? int(v.get('color')) ?? -1;
-    const policy = int(v.get('color_policy')) ?? 1;
-    const weight = weights[int(v.get('lineweight')) ?? 0];
-    const screen = int(v.get('screen')) ?? 100;
-    const style: PlotStyle = {
-      screen: Math.min(100, Math.max(0, screen)),
-      grayscale: (policy & 2) !== 0,
-    };
-    if (!OBJECT_COLORS.has(color)) {
-      const c = color >>> 0;
-      style.rgb = [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
+    const style = styleOf(v, weights);
+    if (kind === 'ctb') {
+      if (index >= 0 && index <= 254) styles.set(index + 1, style);
+    } else {
+      const name = v.get('name');
+      if (typeof name === 'string' && name)
+        named.set(name.toLowerCase(), style);
     }
-    if (weight !== undefined && weight > 0) style.lineweight = weight;
-    styles.set(index + 1, style);
   }
-  if (!styles.size) throw new Error('no plot styles');
-  return { styles };
+  if (!styles.size && !named.size) throw new Error('no plot styles');
+  return { kind, styles, named };
 }
 
 const hexOf = (rgb: readonly number[]) =>
@@ -189,37 +281,306 @@ const HAIRLINE = 0.05;
 
 /**
  * The colour and lineweight (millimetres) an object plots with: its colour
- * index (by layer and block resolved), its true colour if any, and its
- * lineweight in hundredths of a millimetre (-3 the default).
+ * index (by layer and block resolved), its true colour if any, its
+ * lineweight in hundredths of a millimetre (-3 the default) and, for a named
+ * table, its plot style name. `found` is false when a named table lacks the
+ * object's style: it then plots with its own colour and lineweight.
  */
 export function plotted(
   table: PlotStyleTable | null,
   index: number,
   rgb: string | undefined,
   lw: number,
-): { color: string; mm: number } {
+  pstyle?: string,
+): { color: string; mm: number; found: boolean } {
   const aci = index >= 1 && index <= 255 ? index : 7;
-  const own = aciColor(aci, rgb);
+  const own = plotColor(aci, rgb);
   const objectMm = lw >= 0 ? lw / 100 : DEFAULT_LINEWEIGHT;
-  const style = table?.styles.get(aci);
-  if (!style) return { color: own, mm: Math.max(HAIRLINE, objectMm) };
+  let style: PlotStyle | undefined;
+  let found = true;
+  if (table?.kind === 'ctb') style = table.styles.get(aci);
+  else if (table?.kind === 'stb') {
+    style = table.named.get((pstyle ?? 'Normal').toLowerCase());
+    found = style !== undefined;
+  }
+  if (!style) return { color: own, mm: Math.max(HAIRLINE, objectMm), found };
   let c = style.rgb ?? rgbOf(own);
   if (style.grayscale) {
     const l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
     c = [l, l, l];
   }
-  if (style.screen < 100)
-    c = c.map((v) => 255 - ((255 - v) * style.screen) / 100) as typeof c;
+  const screen = style.screen;
+  if (screen < 100)
+    c = c.map((v) => 255 - ((255 - v) * screen) / 100) as typeof c;
   return {
     color: hexOf(c),
     mm: Math.max(HAIRLINE, style.lineweight ?? objectMm),
+    found,
   };
+}
+
+// --- Text -------------------------------------------------------------------
+
+/** Line spacing of multi-line text, in text heights. */
+const LINE_SPACING = 5 / 3;
+/** The room a space no font maps takes, in ems. */
+const SPACE_EM = 0.26;
+
+export interface TextSpec {
+  /** Lines split by \n; a single-line text draws only its first. */
+  text: string;
+  at: P2;
+  /** TEXT: the alignment point, when it is aligned. */
+  align?: P2 | undefined;
+  height: number;
+  rotation: number;
+  halign?: number | undefined;
+  valign?: number | undefined;
+  /** MTEXT: attachment 1 to 9 and wrapping width. */
+  attach?: number | undefined;
+  width?: number | undefined;
+  /** MTEXT: how far a background reaches, in text heights; none when absent. */
+  mask?: number | undefined;
+  wf?: number | undefined;
+  mtext: boolean;
+}
+
+interface Shaped {
+  runs: GlyphRun[];
+  /** Length in ems. */
+  em: number;
+  /** Characters no font holds. */
+  missing: number;
+}
+
+/** A line in drawing order as glyph runs, each from the first font holding it. */
+function shape(visual: string, fonts: readonly Font[]): Shaped {
+  const runs: GlyphRun[] = [];
+  let em = 0;
+  let missing = 0;
+  for (const ch of visual) {
+    const cp = ch.codePointAt(0) as number;
+    let f = -1;
+    let gid = 0;
+    for (let i = 0; i < fonts.length && f < 0; i++) {
+      gid = (fonts[i] as Font).glyph(cp);
+      if (gid) f = i;
+    }
+    if (f < 0) {
+      if (/\s/.test(ch)) em += SPACE_EM;
+      else if (!/\p{Cc}|\p{Cf}/u.test(ch)) missing++;
+      continue;
+    }
+    const font = fonts[f] as Font;
+    const last = runs.at(-1);
+    if (last && last.font === f) {
+      last.gids.push(gid);
+      last.chars.push(ch);
+    } else runs.push({ font: f, gids: [gid], chars: [ch], offset: em });
+    em += font.advance(gid) / font.unitsPerEm;
+  }
+  return { runs, em, missing };
+}
+
+/** Lines of an MTEXT wrapped to its width, words kept whole. */
+function wrap(
+  lines: readonly string[],
+  width: number | undefined,
+  measure: (s: string) => number,
+): string[] {
+  if (!width || !(width > 0)) return [...lines];
+  const out: string[] = [];
+  for (const line of lines) {
+    let current = '';
+    for (const w of line.split(' ')) {
+      const next = current ? `${current} ${w}` : w;
+      if (current && measure(next) > width * 1.001) {
+        out.push(current);
+        current = w;
+      } else current = next;
+    }
+    out.push(current);
+  }
+  return out;
+}
+
+/**
+ * Place a text as a CAD program draws it: its alignment, width factor and
+ * line breaks, each line in drawing order (right-to-left runs reversed,
+ * numbers kept in reading order) with the glyphs of the first font that
+ * holds them. The text's height is the height of its capitals.
+ */
+export function layoutText(
+  t: TextSpec,
+  fonts: readonly Font[],
+  color: string,
+): { text: PlacedText; missing: number; frame?: P2[] } {
+  const primary = fonts[0] as Font;
+  const size = (t.height * primary.unitsPerEm) / primary.capHeight;
+  let hscale = t.wf && t.wf > 0 ? t.wf : 1;
+  const measure = (s: string) =>
+    shape(visualOrder(s), fonts).em * size * hscale;
+  const stored = t.text.split('\n');
+  const lines = t.mtext ? wrap(stored, t.width, measure) : stored.slice(0, 1);
+  let rotation = t.rotation;
+  let missing = 0;
+  const shaped = lines.map((line) => {
+    const visual = visualOrder(line);
+    const s = shape(visual, fonts);
+    missing += s.missing;
+    return { visual, ...s };
+  });
+  let anchor: P2 = t.at;
+  const h = t.halign ?? 0;
+  const v = t.valign ?? 0;
+  if (!t.mtext && (h || v) && t.align) {
+    anchor = t.align;
+    // Aligned and fit text span the baseline between their two points.
+    if ((h === 3 || h === 5) && shaped[0]) {
+      const dx = t.align[0] - t.at[0];
+      const dy = t.align[1] - t.at[1];
+      const len = Math.hypot(dx, dy);
+      const natural = shaped[0].em * size;
+      if (len > 0 && natural > 0) {
+        hscale = len / natural;
+        rotation = Math.atan2(dy, dx);
+        anchor = t.at;
+      }
+    }
+  }
+  const widths = shaped.map((s) => s.em * size * hscale);
+  const xs: number[] = [];
+  const ys: number[] = [];
+  if (t.mtext) {
+    const a = t.attach && t.attach >= 1 && t.attach <= 9 ? t.attach : 1;
+    const col = (a - 1) % 3;
+    const row = Math.floor((a - 1) / 3);
+    const spacing = t.height * LINE_SPACING;
+    const n = shaped.length;
+    const block = t.height + (n - 1) * spacing;
+    const first =
+      row === 0
+        ? -t.height
+        : row === 1
+          ? block / 2 - t.height
+          : (n - 1) * spacing;
+    for (let i = 0; i < n; i++) {
+      const w = widths[i] as number;
+      ys.push(first - i * spacing);
+      xs.push(col === 0 ? 0 : col === 1 ? -w / 2 : -w);
+    }
+  } else {
+    const w = widths[0] ?? 0;
+    const below = (-primary.descent / primary.unitsPerEm) * size;
+    xs.push(h === 1 || h === 4 ? -w / 2 : h === 2 ? -w : 0);
+    ys.push(
+      h === 4 || v === 2
+        ? -t.height / 2
+        : v === 1
+          ? below
+          : v === 3
+            ? -t.height
+            : 0,
+    );
+  }
+  const dir: P2 = [Math.cos(rotation), Math.sin(rotation)];
+  const up: P2 = [-dir[1], dir[0]];
+  const at = (x: number, y: number): P2 => [
+    anchor[0] + dir[0] * x + up[0] * y,
+    anchor[1] + dir[1] * x + up[1] * y,
+  ];
+  let frame: P2[] | undefined;
+  if (t.mask !== undefined && shaped.length) {
+    // The background spans the text's width, or the column it wraps to,
+    // and its lines, reaching past them by the border factor.
+    const a = t.attach && t.attach >= 1 && t.attach <= 9 ? t.attach : 1;
+    const col = (a - 1) % 3;
+    const w = Math.max(t.width ?? 0, ...widths);
+    const x0 = col === 0 ? 0 : col === 1 ? -w / 2 : -w;
+    const top = Math.max(...ys) + t.height;
+    const bottom = Math.min(...ys);
+    const m = ((t.mask - 1) / 2) * t.height;
+    frame = [
+      at(x0 - m, bottom - m),
+      at(x0 + w + m, bottom - m),
+      at(x0 + w + m, top + m),
+      at(x0 - m, top + m),
+    ];
+  }
+  return {
+    ...(frame ? { frame } : {}),
+    missing,
+    text: {
+      color,
+      size,
+      hscale,
+      rotation,
+      lines: shaped.map((s, i) => {
+        const x = xs[i] as number;
+        const y = ys[i] as number;
+        return {
+          origin: [
+            anchor[0] + dir[0] * x + up[0] * y,
+            anchor[1] + dir[1] * x + up[1] * y,
+          ] as P2,
+          visual: s.visual,
+          runs: s.runs.map((r) => ({ ...r, offset: r.offset * size * hscale })),
+          width: widths[i] as number,
+        };
+      }),
+    },
+  };
+}
+
+/** A placed text moved to the sheet: origins mapped, lengths scaled. */
+export function moveText(
+  t: PlacedText,
+  map: (p: P2) => P2,
+  scale: number,
+): PlacedText {
+  return {
+    ...t,
+    size: t.size * scale,
+    lines: t.lines.map((l) => ({
+      ...l,
+      origin: map(l.origin),
+      width: l.width * scale,
+      runs: l.runs.map((r) => ({ ...r, offset: r.offset * scale })),
+    })),
+  };
+}
+
+/** The box round a placed text. */
+export function textBox(t: PlacedText): Box {
+  const dir: P2 = [Math.cos(t.rotation), Math.sin(t.rotation)];
+  const up: P2 = [-dir[1], dir[0]];
+  const b = {
+    x0: Number.POSITIVE_INFINITY,
+    y0: Number.POSITIVE_INFINITY,
+    x1: Number.NEGATIVE_INFINITY,
+    y1: Number.NEGATIVE_INFINITY,
+  };
+  for (const l of t.lines)
+    for (const [u, v] of [
+      [0, -0.25],
+      [l.width, -0.25],
+      [0, 0.75],
+      [l.width, 0.75],
+    ] as Array<[number, number]>) {
+      const x = l.origin[0] + dir[0] * u + up[0] * v * t.size;
+      const y = l.origin[1] + dir[1] * u + up[1] * v * t.size;
+      b.x0 = Math.min(b.x0, x);
+      b.y0 = Math.min(b.y0, y);
+      b.x1 = Math.max(b.x1, x);
+      b.y1 = Math.max(b.y1, y);
+    }
+  return b;
 }
 
 // --- Writers ----------------------------------------------------------------
 
 const num = (v: number) => {
-  const r = Number((Number.isFinite(v) ? v : 0).toFixed(3));
+  const r = Number((Number.isFinite(v) ? v : 0).toFixed(4));
   return String(Object.is(r, -0) ? 0 : r);
 };
 
@@ -232,65 +593,64 @@ const escapeXml = (s: string) =>
       ] as string,
   );
 
-/** CAD text height is the height of a capital; a font's em is about this much taller. */
-const EM_PER_CAP = 1 / 0.718;
-/** Line spacing of multi-line text, in text heights. */
-const LINE_SPACING = 5 / 3;
+const opacity = (what: 'fill' | 'stroke', alpha: number | undefined) =>
+  alpha !== undefined && alpha < 1 ? ` ${what}-opacity="${num(alpha)}"` : '';
 
-/** Each line of a text, with its baseline point. */
-function textLines(t: InkText): Array<{ at: P2; line: string }> {
-  const lines = t.text.split('\n');
-  const dx = Math.sin(t.rotation);
-  const dy = -Math.cos(t.rotation);
-  return lines.map((line, i) => ({
-    at: [
-      t.at[0] + dx * i * t.height * LINE_SPACING,
-      t.at[1] + dy * i * t.height * LINE_SPACING,
-    ],
-    line,
-  }));
-}
+/** An SVG names the fonts; a PDF embeds them. */
+const FAMILY = "'Noto Sans', 'Noto Sans Hebrew', Arial, sans-serif";
 
-export function plotSvg(
-  inks: readonly Ink[],
-  texts: readonly InkText[],
-  page: Page,
-): string {
+export function plotSvg(groups: readonly Group[], page: Page): string {
   const { box } = page;
   const w = box.x1 - box.x0;
   const h = box.y1 - box.y0;
   const X = (x: number) => num(x - box.x0);
   const Y = (y: number) => num(box.y1 - y);
+  const mmW = w * page.mm;
+  const mmH = h * page.mm;
   const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}${page.unit}" height="${num(h)}${page.unit}" viewBox="0 0 ${num(w)} ${num(h)}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${num(mmW)}mm" height="${num(mmH)}mm" viewBox="0 0 ${num(w)} ${num(h)}">`,
     `<rect width="${num(w)}" height="${num(h)}" fill="#ffffff"/>`,
   ];
-  for (const s of inks) {
-    if (s.points.length < 2) {
-      const p = s.points[0];
-      if (p)
-        parts.push(
-          `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="${num(s.width / 2)}" fill="${s.color}"/>`,
-        );
-      continue;
-    }
-    const d = s.points
-      .map((p, i) => `${i ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`)
-      .join('');
-    parts.push(
-      `<path d="${d}${s.closed ? 'Z' : ''}" fill="none" stroke="${s.color}" stroke-width="${num(s.width)}" stroke-linecap="round" stroke-linejoin="round"/>`,
-    );
-  }
-  for (const t of texts) {
-    const size = num(t.height * EM_PER_CAP);
-    const angle = num((-t.rotation * 180) / Math.PI);
-    for (const { at, line } of textLines(t)) {
-      if (!line) continue;
+  const ring = (r: readonly P2[]) =>
+    `${r.map((p, i) => `${i ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`).join('')}Z`;
+  groups.forEach((g, i) => {
+    if (g.clip)
       parts.push(
-        `<text x="${X(at[0])}" y="${Y(at[1])}" font-size="${size}" font-family="sans-serif" fill="${t.color}" transform="rotate(${angle} ${X(at[0])} ${Y(at[1])})">${escapeXml(line)}</text>`,
+        `<clipPath id="v${i}"><rect x="${X(g.clip.x0)}" y="${Y(g.clip.y1)}" width="${num(g.clip.x1 - g.clip.x0)}" height="${num(g.clip.y1 - g.clip.y0)}"/></clipPath>`,
+        `<g clip-path="url(#v${i})">`,
+      );
+    for (const f of g.fills)
+      parts.push(
+        `<path d="${f.rings.map(ring).join('')}" fill="${f.color}" fill-rule="evenodd"${opacity('fill', f.alpha)} stroke="none"/>`,
+      );
+    for (const s of g.inks) {
+      const d = s.points
+        .map((p, j) => `${j ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`)
+        .join('');
+      // A point is a line of no length with round caps: a dot.
+      const dot = s.points.length === 1 ? 'h0' : '';
+      parts.push(
+        `<path d="${d}${dot}${s.closed ? 'Z' : ''}" fill="none" stroke="${s.color}" stroke-width="${num(s.width)}" stroke-linecap="round" stroke-linejoin="round"${opacity('stroke', s.alpha)}/>`,
       );
     }
-  }
+    for (const f of g.masks ?? [])
+      parts.push(
+        `<path d="${f.rings.map(ring).join('')}" fill="${f.color}" stroke="none"/>`,
+      );
+    for (const t of g.texts) {
+      const angle = num((-t.rotation * 180) / Math.PI);
+      for (const l of t.lines) {
+        if (!l.visual.trim() || !(l.width > 0)) continue;
+        const x = X(l.origin[0]);
+        const y = Y(l.origin[1]);
+        // The line is already in drawing order: no reordering by the viewer.
+        parts.push(
+          `<text x="${x}" y="${y}" font-size="${num(t.size)}" font-family="${FAMILY}" fill="${t.color}" direction="ltr" unicode-bidi="bidi-override" textLength="${num(l.width)}" lengthAdjust="spacingAndGlyphs" transform="rotate(${angle} ${x} ${y})">${escapeXml(l.visual)}</text>`,
+        );
+      }
+    }
+    if (g.clip) parts.push('</g>');
+  });
   parts.push('</svg>');
   return `${parts.join('\n')}\n`;
 }
@@ -300,21 +660,6 @@ const PT = 72 / 25.4;
 /** The largest page side PDF readers take, in points: 200 inches. */
 export const MAX_PAGE_PT = 14_400;
 
-/** A string in a PDF text operator: Latin-1 text only, the rest as "?". */
-function pdfString(s: string): { text: string; missing: boolean } {
-  let missing = false;
-  let out = '';
-  for (const ch of s) {
-    const c = ch.codePointAt(0) as number;
-    if (c < 0x20 || (c >= 0x7f && c < 0xa0) || c > 0xff) {
-      missing = true;
-      out += '?';
-    } else if (ch === '(' || ch === ')' || ch === '\\') out += `\\${ch}`;
-    else out += ch;
-  }
-  return { text: out, missing };
-}
-
 const pdfColor = (hex: string) =>
   rgbOf(hex)
     .map((c) => num(Math.round((c / 255) * 1000) / 1000))
@@ -322,18 +667,52 @@ const pdfColor = (hex: string) =>
 
 export interface Pdf {
   bytes: Buffer;
-  /** Texts with characters the PDF's built-in font does not hold. */
-  missing: number;
-  /** Page points per paper unit. */
-  scale: number;
   /** Whether the page was made smaller to fit the largest PDF page. */
   fitted: boolean;
+  /** The fonts embedded, by name. */
+  fonts: string[];
+}
+
+const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, '0');
+
+function utf16Hex(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) out += hex4(s.charCodeAt(i));
+  return out;
+}
+
+/** A ToUnicode map, so text can be found and copied out of the PDF. */
+function toUnicode(map: ReadonlyMap<number, string>): string {
+  const entries = [...map.entries()].sort((a, b) => a[0] - b[0]);
+  const blocks: string[] = [];
+  for (let i = 0; i < entries.length; i += 100) {
+    const chunk = entries.slice(i, i + 100);
+    blocks.push(
+      `${chunk.length} beginbfchar\n${chunk.map(([g, s]) => `<${hex4(g)}> <${utf16Hex(s)}>`).join('\n')}\nendbfchar`,
+    );
+  }
+  return [
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+    '/CMapName /Adobe-Identity-UCS def',
+    '/CMapType 2 def',
+    '1 begincodespacerange',
+    '<0000> <FFFF>',
+    'endcodespacerange',
+    ...blocks,
+    'endcmap',
+    'CMapName currentdict /CMap defineresource pop',
+    'end',
+    'end',
+  ].join('\n');
 }
 
 export function plotPdf(
-  inks: readonly Ink[],
-  texts: readonly InkText[],
+  groups: readonly Group[],
   page: Page,
+  fonts: readonly Font[],
 ): Pdf {
   const { box } = page;
   const full = page.mm * PT;
@@ -345,57 +724,163 @@ export function plotPdf(
     '1 J 1 j',
     `${num(k)} 0 0 ${num(k)} ${num(-box.x0 * k)} ${num(-box.y0 * k)} cm`,
   ];
-  let stroke = '';
-  let width = Number.NaN;
-  for (const s of inks) {
-    if (!s.points.length) continue;
-    const c = pdfColor(s.color);
-    if (c !== stroke) ops.push(`${c} RG`);
-    stroke = c;
-    if (s.width !== width) ops.push(`${num(s.width)} w`);
-    width = s.width;
-    const [first, ...rest] = s.points as [P2, ...P2[]];
-    const path = [`${num(first[0])} ${num(first[1])} m`];
-    // A point is drawn as a dot: a line of no length with round caps.
-    if (!rest.length) rest.push(first);
-    for (const p of rest) path.push(`${num(p[0])} ${num(p[1])} l`);
-    ops.push(`${path.join(' ')} ${s.closed ? 's' : 'S'}`);
-  }
-  let missing = 0;
-  for (const t of texts) {
-    const size = num(t.height * EM_PER_CAP);
-    const cos = num(Math.cos(t.rotation));
-    const sin = num(Math.sin(t.rotation));
-    const msin = num(-Math.sin(t.rotation));
-    let lacks = false;
-    for (const { at, line } of textLines(t)) {
-      if (!line) continue;
-      const s = pdfString(line);
-      lacks ||= s.missing;
+  // The glyphs used, by font, with the character each draws.
+  const used = new Map<number, Map<number, string>>();
+  // One graphics state for each opacity drawn with, by name.
+  const states = new Map<string, string>();
+  let alpha = '1';
+  const opacityOf = (a: number | undefined) => {
+    const v = num(a !== undefined && a < 1 ? Math.max(0, a) : 1);
+    if (v === alpha) return;
+    alpha = v;
+    let name = states.get(v);
+    if (!name) {
+      name = `G${states.size}`;
+      states.set(v, name);
+    }
+    ops.push(`/${name} gs`);
+  };
+  for (const g of groups) {
+    ops.push('q');
+    alpha = '1';
+    if (g.clip)
       ops.push(
-        `BT ${pdfColor(t.color)} rg /F1 ${size} Tf ${cos} ${sin} ${msin} ${cos} ${num(at[0])} ${num(at[1])} Tm (${s.text}) Tj ET`,
+        `${num(g.clip.x0)} ${num(g.clip.y0)} ${num(g.clip.x1 - g.clip.x0)} ${num(g.clip.y1 - g.clip.y0)} re W n`,
+      );
+    let fill = '';
+    for (const f of g.fills) {
+      const path: string[] = [];
+      for (const r of f.rings) {
+        if (r.length < 3) continue;
+        path.push(
+          r
+            .map((p, i) => `${num(p[0])} ${num(p[1])} ${i ? 'l' : 'm'}`)
+            .join(' '),
+          'h',
+        );
+      }
+      if (!path.length) continue;
+      opacityOf(f.alpha);
+      const c = pdfColor(f.color);
+      if (c !== fill) ops.push(`${c} rg`);
+      fill = c;
+      ops.push(`${path.join(' ')} f*`);
+    }
+    let stroke = '';
+    let width = Number.NaN;
+    for (const s of g.inks) {
+      const [first, ...rest] = s.points;
+      if (!first) continue;
+      opacityOf(s.alpha);
+      const c = pdfColor(s.color);
+      if (c !== stroke) ops.push(`${c} RG`);
+      stroke = c;
+      if (s.width !== width) ops.push(`${num(s.width)} w`);
+      width = s.width;
+      const path = [`${num(first[0])} ${num(first[1])} m`];
+      // A point is drawn as a dot: a line of no length with round caps.
+      if (!rest.length) rest.push(first);
+      for (const p of rest) path.push(`${num(p[0])} ${num(p[1])} l`);
+      ops.push(`${path.join(' ')} ${s.closed ? 's' : 'S'}`);
+    }
+    opacityOf(1);
+    for (const f of g.masks ?? []) {
+      const [r] = f.rings;
+      if (!r || r.length < 3) continue;
+      ops.push(
+        `${pdfColor(f.color)} rg ${r.map((p, i) => `${num(p[0])} ${num(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`,
       );
     }
-    if (lacks) missing++;
+    for (const t of g.texts) {
+      const cos = Math.cos(t.rotation);
+      const sin = Math.sin(t.rotation);
+      const matrix = `${num(cos * t.hscale)} ${num(sin * t.hscale)} ${num(-sin)} ${num(cos)}`;
+      const lines: string[] = [];
+      for (const l of t.lines)
+        for (const r of l.runs) {
+          let map = used.get(r.font);
+          if (!map) {
+            map = new Map();
+            used.set(r.font, map);
+          }
+          r.gids.forEach((gid, i) => {
+            if (!map.has(gid)) map.set(gid, r.chars[i] ?? '');
+          });
+          const x = l.origin[0] + cos * r.offset;
+          const y = l.origin[1] + sin * r.offset;
+          lines.push(
+            `/F${r.font} ${num(t.size)} Tf ${matrix} ${num(x)} ${num(y)} Tm <${r.gids.map(hex4).join('')}> Tj`,
+          );
+        }
+      if (lines.length)
+        ops.push(`BT ${pdfColor(t.color)} rg ${lines.join(' ')} ET`);
+    }
+    ops.push('Q');
   }
   const content = deflateSync(Buffer.from(ops.join('\n'), 'latin1'));
-  const objects: Buffer[] = [
-    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
-    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
-    Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${(w * fit).toFixed(2)} ${(h * fit).toFixed(2)}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>`,
-    ),
+  const objects: Buffer[] = [];
+  const add = (body: Buffer | string) => {
+    objects.push(typeof body === 'string' ? Buffer.from(body, 'latin1') : body);
+    return objects.length;
+  };
+  const stream = (dict: string, data: Buffer) =>
     Buffer.concat([
-      Buffer.from(
-        `<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`,
+      Buffer.from(`<< ${dict} /Length ${data.length} >>\nstream\n`, 'latin1'),
+      data,
+      Buffer.from('\nendstream', 'latin1'),
+    ]);
+  const catalog = add('');
+  const pages = add('');
+  const pageObj = add('');
+  const contents = add(stream('/Filter /FlateDecode', content));
+  const fontRefs: string[] = [];
+  const names: string[] = [];
+  for (const [index, glyphs] of [...used.entries()].sort(
+    (p, q) => p[0] - q[0],
+  )) {
+    const font = fonts[index] as Font;
+    const scale = 1000 / font.unitsPerEm;
+    const file = add(
+      stream(
+        `/Filter /FlateDecode /Length1 ${font.bytes.length}`,
+        deflateSync(font.bytes),
       ),
-      content,
-      Buffer.from('\nendstream'),
-    ]),
-    Buffer.from(
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-    ),
-  ];
+    );
+    const descriptor = add(
+      `<< /Type /FontDescriptor /FontName /${font.name} /Flags 32 /FontBBox [${font.bbox.map((v) => Math.round(v * scale)).join(' ')}] /ItalicAngle 0 /Ascent ${Math.round(font.ascent * scale)} /Descent ${Math.round(font.descent * scale)} /CapHeight ${Math.round(font.capHeight * scale)} /StemV 80 /FontFile2 ${file} 0 R >>`,
+    );
+    const widths = [...glyphs.keys()]
+      .sort((p, q) => p - q)
+      .map((g) => `${g} [${Math.round(font.advance(g) * scale)}]`)
+      .join(' ');
+    const cid = add(
+      `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${font.name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${descriptor} 0 R /DW 1000 /W [${widths}] /CIDToGIDMap /Identity >>`,
+    );
+    const unicode = add(
+      stream(
+        '/Filter /FlateDecode',
+        deflateSync(Buffer.from(toUnicode(glyphs), 'latin1')),
+      ),
+    );
+    const type0 = add(
+      `<< /Type /Font /Subtype /Type0 /BaseFont /${font.name} /Encoding /Identity-H /DescendantFonts [${cid} 0 R] /ToUnicode ${unicode} 0 R >>`,
+    );
+    fontRefs.push(`/F${index} ${type0} 0 R`);
+    names.push(font.name);
+  }
+  const gsRefs = [...states.entries()].map(
+    ([v, name]) =>
+      `/${name} ${add(`<< /Type /ExtGState /ca ${v} /CA ${v} >>`)} 0 R`,
+  );
+  objects[catalog - 1] = Buffer.from(
+    `<< /Type /Catalog /Pages ${pages} 0 R >>`,
+  );
+  objects[pages - 1] = Buffer.from(
+    `<< /Type /Pages /Kids [${pageObj} 0 R] /Count 1 >>`,
+  );
+  objects[pageObj - 1] = Buffer.from(
+    `<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${(w * fit).toFixed(2)} ${(h * fit).toFixed(2)}] /Resources << /Font << ${fontRefs.join(' ')} >>${gsRefs.length ? ` /ExtGState << ${gsRefs.join(' ')} >>` : ''} >> /Contents ${contents} 0 R >>`,
+  );
   const parts: Buffer[] = [
     Buffer.from('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n', 'latin1'),
   ];
@@ -417,12 +902,12 @@ export function plotPdf(
     '0000000000 65535 f ',
     ...offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n `),
     'trailer',
-    `<< /Size ${objects.length + 1} /Root 1 0 R >>`,
+    `<< /Size ${objects.length + 1} /Root ${catalog} 0 R >>`,
     'startxref',
     String(offset),
     '%%EOF',
     '',
   ].join('\n');
   parts.push(Buffer.from(xref, 'latin1'));
-  return { bytes: Buffer.concat(parts), missing, scale: k, fitted: fit < 1 };
+  return { bytes: Buffer.concat(parts), fitted: fit < 1, fonts: names };
 }

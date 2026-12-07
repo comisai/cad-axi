@@ -427,6 +427,12 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary:
           "Also look here for the plot style table the layout names, besides the drawing's folder",
       },
+      fonts: {
+        type: 'string',
+        value: '<folder>',
+        summary:
+          "Also look here for the TrueType fonts the text styles name, besides the drawing's folder",
+      },
       region: {
         type: 'string',
         value: '<x0,y0,x1,y1>',
@@ -436,7 +442,8 @@ export const COMMANDS: readonly CommandSpec[] = [
       'max-points': {
         type: 'string',
         value: '<n>',
-        summary: 'Refuse a plot with more points, default 2000000',
+        summary:
+          'Refuse a plot with more points, default 5000000, at most 20000000',
       },
       force: {
         type: 'boolean',
@@ -446,7 +453,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       ...READ,
     },
     summary:
-      "Plot a layout to PDF or SVG as its plot draws it: each viewport's view, scale and frozen layers, layers that do not plot left out, colours through the layout's .ctb",
+      "Plot a layout to PDF or SVG as its plot draws it: each viewport's view, scale and frozen layers, layers that do not plot left out, colours through the layout's .ctb or .stb, hatches, linetypes, and text in embedded fonts",
     run: plot,
   },
   {

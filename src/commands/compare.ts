@@ -194,7 +194,9 @@ function same(a: unknown, b: unknown): boolean {
 const STYLE_KEYS = new Set(['color', 'rgb', 'lt', 'lts', 'style', 'invisible']);
 const TEXT_KEYS = new Set(['raw', 'text']);
 const DATA_KEYS = new Set(['xd']);
-const IGNORED = new Set(['h', 'owner', 'layer', 'kind']);
+// The writer does not carry an entity's own named plot style, as it did not
+// before the reader read it: a copy is not refused for it.
+const IGNORED = new Set(['h', 'owner', 'layer', 'kind', 'pstyle']);
 
 /** What changed between two versions of one entity, by part. */
 export function changes(a: Entity, b: Entity): string[] {

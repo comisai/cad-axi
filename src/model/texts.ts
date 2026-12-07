@@ -22,7 +22,7 @@ import {
   mtextPlain,
   unicodeEscapes,
 } from './text.ts';
-import { type WalkOptions, walk } from './world.ts';
+import { type WalkOptions, type WorldItem, walk } from './world.ts';
 
 export interface TextItem {
   h: string;
@@ -46,6 +46,21 @@ export interface TextItem {
   /** Colour index, by layer and block resolved, and its RGB for a true colour. */
   color: number;
   rgb?: string;
+  /** Named plot style, by layer and block resolved. */
+  pstyle?: string;
+  /** Lineweight, by layer and block resolved. */
+  lw?: number;
+  /** TEXT and attributes: the alignment point, placed, and the alignment. */
+  align?: P3;
+  halign?: number;
+  valign?: number;
+  /** Width factor. */
+  wf?: number;
+  /** MTEXT: attachment 1 to 9 and the wrapping width, placed. */
+  attach?: number;
+  width?: number;
+  /** MTEXT: a background that masks what lies behind it. */
+  mask?: { window: boolean; color: number; rgb?: string; scale: number };
 }
 
 function place(
@@ -64,6 +79,39 @@ function place(
     height: height * norm(up),
     rotation: Math.atan2(dir[1], dir[0]),
   };
+}
+
+/** How a text is aligned, its alignment point placed in the world. */
+function alignment(
+  e: Entity | Attrib,
+  kind: TextItem['kind'],
+  m: Mat,
+  local: Mat,
+  placedHeight: number,
+  height: number,
+): Partial<TextItem> {
+  const x = e as Entity;
+  const out: Partial<TextItem> = {};
+  if (x.wf !== undefined && x.wf > 0) out.wf = x.wf;
+  if (kind === 'MTEXT') {
+    if (x.attach) out.attach = x.attach;
+    if (x.width && x.width > 0 && height > 0)
+      out.width = (x.width * placedHeight) / height;
+    if (x.bg)
+      out.mask = {
+        window: (x.bg & 2) !== 0,
+        color: x.bg_color ?? 7,
+        ...(x.bg_rgb ? { rgb: x.bg_rgb } : {}),
+        scale: x.bg_scale && x.bg_scale >= 1 ? x.bg_scale : 1.5,
+      };
+    return out;
+  }
+  if (x.halign || x.valign) {
+    out.halign = x.halign ?? 0;
+    out.valign = x.valign ?? 0;
+    if (x.align) out.align = apply(then(local, m), x.align);
+  }
+  return out;
 }
 
 export function collectTexts(
@@ -131,6 +179,7 @@ export function collectTexts(
     depth: number,
     color: number,
     rgb: string | undefined,
+    item: WorldItem,
   ) => {
     const raw = e.raw ?? '';
     const style = e.style ?? '';
@@ -168,6 +217,9 @@ export function collectTexts(
       depth,
       color,
       ...(rgb ? { rgb } : {}),
+      ...(item.pstyle ? { pstyle: item.pstyle } : {}),
+      lw: item.lw,
+      ...alignment(e, kind, m, local, placed.height, e.height ?? 0),
     });
   };
   const instancesOf = placer();
@@ -185,6 +237,7 @@ export function collectTexts(
         item.depth,
         item.color,
         item.rgb,
+        item,
       );
     else if (e.kind === 'INSERT' && e.attribs?.length) {
       // An array insert shows its attributes at every column and row.
@@ -208,6 +261,7 @@ export function collectTexts(
             item.depth,
             item.color,
             item.rgb,
+            item,
           );
         }
       }

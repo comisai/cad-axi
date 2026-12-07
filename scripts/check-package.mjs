@@ -19,8 +19,12 @@ const required = [
   'dist/bin/cad-axi.js',
   'dist/engine/linux-x64/cad-axi-engine',
   'dist/engine/linux-arm64/cad-axi-engine',
+  'assets/fonts/NotoSans-Regular.ttf',
+  'assets/fonts/NotoSansHebrew-Regular.ttf',
+  'assets/fonts/OFL.txt',
 ];
 const executable = required.filter((p) => p.startsWith('dist/'));
+// The fonts `plot` embeds are data, not programs.
 const problems = [];
 for (const p of required) if (!files.has(p)) problems.push(`missing ${p}`);
 for (const p of files.keys())
