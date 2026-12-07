@@ -199,6 +199,11 @@ internal static class Reader
                 w.WriteString("name", l.Name);
                 w.WriteString("block", l.AssociatedBlock?.Name ?? "");
                 w.WriteNumber("tab", l.TabOrder);
+                // How the layout plots: the plot style table it names, by
+                // file name only, whether it plots with it, and its paper units.
+                if (StyleSheetName(l.StyleSheet) is { } styles) w.WriteString("styles", styles);
+                w.WriteBoolean("plot_styles", l.Flags.HasFlag(PlotFlags.PlotPlotStyles));
+                w.WriteNumber("paper_units", (int)l.PaperUnits);
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -242,6 +247,7 @@ internal static class Reader
                 w.WriteBoolean("frozen", layer.Flags.HasFlag(LayerFlags.Frozen));
                 w.WriteBoolean("locked", layer.Flags.HasFlag(LayerFlags.Locked));
                 w.WriteBoolean("plot", layer.PlotFlag);
+                w.WriteNumber("lw", (short)layer.LineWeight);
                 Json.Color(w, layer.Color);
                 w.WriteString("linetype", layer.LineType?.Name ?? "");
                 w.WriteNumber("entities", byLayer.GetValueOrDefault(layer.Name));
@@ -387,6 +393,15 @@ internal static class Reader
 
     private static bool IsExternal(BlockRecord block) =>
         (block.Flags & (BlockTypeFlags.XRef | BlockTypeFlags.XRefOverlay)) != 0;
+
+    // The file name of a plot style table, without the folder it was saved
+    // from: the protocol carries no paths from the file.
+    private static string? StyleSheetName(string? saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved)) return null;
+        var name = saved.Trim().Split('/', '\\').Last();
+        return name.Length == 0 ? null : name;
+    }
 
     private static bool IsLayoutBlock(BlockRecord block) =>
         block.Layout is not null || block.Name.Equals(BlockRecord.ModelSpaceName, StringComparison.OrdinalIgnoreCase);

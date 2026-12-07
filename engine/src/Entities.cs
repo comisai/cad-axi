@@ -27,6 +27,9 @@ internal static class Entities
             w.WriteString("lt", e.LineType?.Name ?? "ByLayer");
             if (double.IsFinite(e.LineTypeScale) && e.LineTypeScale != 1) w.WriteNumber("lts", e.LineTypeScale);
             if (e.IsInvisible) w.WriteBoolean("invisible", true);
+            // Hundredths of a millimetre; -2 by block, -3 the default. Left
+            // out when by layer.
+            if (e.LineWeight != ACadSharp.LineWeightType.ByLayer) w.WriteNumber("lw", (short)e.LineWeight);
             if (!unitEvidenceOnly) Xdata(w, e);
             Geometry(w, e, unitEvidenceOnly);
         });
@@ -301,6 +304,20 @@ internal static class Entities
                     Json.Point(w, "target", vp.ViewTarget, lenient: true);
                 if (vp.ViewDirection.X != 0 || vp.ViewDirection.Y != 0 || vp.ViewDirection.Z != 1)
                     Json.Point(w, "view_dir", vp.ViewDirection, lenient: true);
+                // What a plot of the layout needs: the layers frozen in this
+                // viewport only, and whether it is off, clipped to a shape
+                // other than its rectangle, or a perspective view.
+                if (vp.FrozenLayers.Count > 0)
+                {
+                    w.WriteStartArray("frozen");
+                    var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var layer in vp.FrozenLayers)
+                        if (layer?.Name is { } name && named.Add(name)) w.WriteStringValue(name);
+                    w.WriteEndArray();
+                }
+                if (vp.Status.HasFlag(ViewportStatusFlags.ViewportOff)) w.WriteBoolean("off", true);
+                if (vp.Status.HasFlag(ViewportStatusFlags.NonRectangularClipping)) w.WriteBoolean("clip_shape", true);
+                if (vp.Status.HasFlag(ViewportStatusFlags.PerspectiveMode)) w.WriteBoolean("perspective", true);
                 if (!unitEvidenceOnly && vp.VisualStyle is { } shown)
                     w.WriteString("vstyle", shown.Handle.ToString("X"));
                 break;
