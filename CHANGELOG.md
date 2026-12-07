@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.8
+
+Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)), as no private release plan was available, and an AUDIT of the sample outputs in AutoCAD or DWG TrueView. A customer plan's layout was plotted privately and compared page by page with the office's own plot; nothing from it is in this repository. Writing changes in two places, both checked by the write tests and the check after each write: a layer's plot style is now kept when a drawing is written, and `edit` moving a pattern hatch keeps its pattern.
 
 ### Changed output that callers read
 
-For callers that parse results, such as the Comis drawing skills. No field, flag or command is renamed or removed.
+For callers that parse results, such as the Comis drawing skills. No field, flag or command is renamed or removed; the changes are two new commands, `plot` and `layouts`, and their outputs. The details are in the list below.
 
 - New command `plot <file> --layout <name> --out <file.pdf|file.svg>`: a layout drawn as its plot draws it, at paper size. Flags `--styles <folder>`, `--plot-style <file.ctb|file.stb>`, `--hide-layers <name,...>`, `--only-layers <name,...>`, `--fonts <folder>`, `--region <x0,y0,x1,y1>` (paper units), `--max-points` (default 5,000,000, at most 20,000,000), `--force`. The output gives `written`, `layout`, `page`, `page_box`, `paper_units`, `colors` (the plot style table used, `.ctb` or `.stb`, or that screen colours were used and why), `paper`, `not_plotted`, `layers_chosen` (the layers `--hide-layers` and `--only-layers` left out), `fonts` (the fonts embedded, and each font a text style names that could not be used, and why), `texts_missing_characters` (characters no font has, left out), `hatches`, `linetypes`, `transparency`, `text_backgrounds` and `not_drawn` (counts of how each was drawn, or not drawn), `lineweights` (when the layout plots none), and a `viewports` row per viewport with `id`, `scale`, `model_box`, `frozen`, `shapes`, `texts` and `state`. It refuses with `not_found` a layout the drawing does not have and a drawing with no paper layouts, with `usage` the name `Model`, with `unsupported` a viewport it cannot draw (clipped to an outline, twisted, not a plan view, perspective), and with `damaged` a named `.ctb` or `.stb` in the folder, or a `--plot-style` file, that cannot be read. A `--hide-layers` or `--only-layers` name the drawing does not have is refused with `not_found`, listing its layers; a missing `--plot-style` file with `not_found`.
 - New command `layouts <file>`: a `layouts` list (`name`, `viewports`, `plot_styles`, `paper_units`, `paper`) and a `viewports` row per viewport with `layout`, `id`, `box`, `scale`, `model_box`, `frozen` and `state`.
