@@ -22,7 +22,7 @@ import {
   mtextPlain,
   unicodeEscapes,
 } from './text.ts';
-import { walk } from './world.ts';
+import { type WalkOptions, type WorldItem, walk } from './world.ts';
 
 export interface TextItem {
   h: string;
@@ -43,6 +43,24 @@ export interface TextItem {
   backwards: boolean;
   hidden: boolean;
   depth: number;
+  /** Colour index, by layer and block resolved, and its RGB for a true colour. */
+  color: number;
+  rgb?: string;
+  /** Named plot style, by layer and block resolved. */
+  pstyle?: string;
+  /** Lineweight, by layer and block resolved. */
+  lw?: number;
+  /** TEXT and attributes: the alignment point, placed, and the alignment. */
+  align?: P3;
+  halign?: number;
+  valign?: number;
+  /** Width factor. */
+  wf?: number;
+  /** MTEXT: attachment 1 to 9 and the wrapping width, placed. */
+  attach?: number;
+  width?: number;
+  /** MTEXT: a background that masks what lies behind it. */
+  mask?: { window: boolean; color: number; rgb?: string; scale: number };
 }
 
 function place(
@@ -63,9 +81,43 @@ function place(
   };
 }
 
+/** How a text is aligned, its alignment point placed in the world. */
+function alignment(
+  e: Entity | Attrib,
+  kind: TextItem['kind'],
+  m: Mat,
+  local: Mat,
+  placedHeight: number,
+  height: number,
+): Partial<TextItem> {
+  const x = e as Entity;
+  const out: Partial<TextItem> = {};
+  if (x.wf !== undefined && x.wf > 0) out.wf = x.wf;
+  if (kind === 'MTEXT') {
+    if (x.attach) out.attach = x.attach;
+    if (x.width && x.width > 0 && height > 0)
+      out.width = (x.width * placedHeight) / height;
+    if (x.bg)
+      out.mask = {
+        window: (x.bg & 2) !== 0,
+        color: x.bg_color ?? 7,
+        ...(x.bg_rgb ? { rgb: x.bg_rgb } : {}),
+        scale: x.bg_scale && x.bg_scale >= 1 ? x.bg_scale : 1.5,
+      };
+    return out;
+  }
+  if (x.halign || x.valign) {
+    out.halign = x.halign ?? 0;
+    out.valign = x.valign ?? 0;
+    if (x.align) out.align = apply(then(local, m), x.align);
+  }
+  return out;
+}
+
 export function collectTexts(
   d: Drawing,
   owners: readonly string[],
+  options: WalkOptions = {},
 ): TextItem[] {
   // Which styles write Hebrew on Latin keys, decided over the whole drawing.
   const samples: Array<{ style: string; raw: string }> = [];
@@ -125,6 +177,9 @@ export function collectTexts(
     insert: string | null,
     hidden: boolean,
     depth: number,
+    color: number,
+    rgb: string | undefined,
+    item: WorldItem,
   ) => {
     const raw = e.raw ?? '';
     const style = e.style ?? '';
@@ -160,10 +215,15 @@ export function collectTexts(
       backwards: e.backwards === true || backwardsStyle.has(style),
       hidden,
       depth,
+      color,
+      ...(rgb ? { rgb } : {}),
+      ...(item.pstyle ? { pstyle: item.pstyle } : {}),
+      lw: item.lw,
+      ...alignment(e, kind, m, local, placed.height, e.height ?? 0),
     });
   };
   const instancesOf = placer();
-  for (const item of walk(d, owners)) {
+  for (const item of walk(d, owners, options)) {
     const e = item.e;
     if (e.kind === 'TEXT' || e.kind === 'MTEXT')
       add(
@@ -175,6 +235,9 @@ export function collectTexts(
         item.insert,
         item.hidden,
         item.depth,
+        item.color,
+        item.rgb,
+        item,
       );
     else if (e.kind === 'INSERT' && e.attribs?.length) {
       // An array insert shows its attributes at every column and row.
@@ -196,6 +259,9 @@ export function collectTexts(
             item.insert,
             item.hidden,
             item.depth,
+            item.color,
+            item.rgb,
+            item,
           );
         }
       }

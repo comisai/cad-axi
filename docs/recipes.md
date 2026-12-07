@@ -119,6 +119,19 @@ A sheet exported from Revit often holds every view side by side in model space, 
 cad-axi render plan.dwg --out view.svg --region 0,0,40000,30000
 ```
 
+## Plot a sheet as its plot draws it
+
+To send a sheet as PDF, plot the layout, not pictures of model space: the plot keeps each viewport's scale, cut and frozen layers, leaves out layers that do not plot, uses the layout's `.ctb` or `.stb` when it is in the drawing's folder, and embeds fonts for the text, Hebrew included.
+
+```sh
+cad-axi layouts plan.dwg
+cad-axi plot plan.dwg --layout Sheet --out sheet.pdf
+```
+
+Check `colors` before sending: it names the plot style table used, or says screen colours were used and why (no table named, or the named table not in the folder). If the office keeps its tables elsewhere, add `--styles <folder>`; if it keeps the text styles' TrueType fonts elsewhere, add `--fonts <folder>`. Check `fonts` and `texts_missing_characters` too: they name the fonts replaced and count characters no font could draw. `not_drawn` counts what the plot leaves out, such as raster images.
+
+To match a PDF the office plotted before, ask which layers it hid and which plot style table it used, or compare the two: the drawing does not keep either. Then plot with `--hide-layers <name,...>` (or `--only-layers <name,...>`) and `--plot-style <file.ctb>`. Layer names are exact; `cad-axi layers <file>` lists them. `layers_chosen` and `colors` in the result say what was applied. `not_plotted` names the layers left out everywhere, and each `viewports` row the layers frozen in that viewport.
+
 ## Mark up a drawing without touching it: the overlay
 
 Write the markup as a new drawing in the source's units, layers and coordinates. The owner inserts it over their own drawing. The `layers` result reports how many layers the new file actually contains, including layer `0`.

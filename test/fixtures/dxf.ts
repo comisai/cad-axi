@@ -18,6 +18,8 @@ export type Ent =
       to: Xyz;
       linetype?: string;
       color?: number;
+      /** Lineweight in hundredths of a millimetre. */
+      lw?: number;
     }
   | {
       kind: 'LWPOLYLINE';
@@ -129,6 +131,12 @@ export type Ent =
       target?: Xyz;
       /** Degrees. */
       twist?: number;
+      /** Layers frozen in this viewport only. */
+      frozen?: string[];
+      /** Turned off: it shows nothing. */
+      off?: boolean;
+      /** Clipped to an outline other than its rectangle. */
+      clipShape?: boolean;
     };
 
 export interface DxfLayer {
@@ -139,6 +147,12 @@ export interface DxfLayer {
   frozen?: boolean;
   locked?: boolean;
   dependent?: boolean;
+  /** False for a layer that does not plot. */
+  plot?: boolean;
+  /** Lineweight in hundredths of a millimetre; default -3, the default. */
+  lw?: number;
+  /** The handle of its named plot style's placeholder object. */
+  pstyle?: string;
 }
 
 export interface DxfDrawing {
@@ -160,6 +174,14 @@ export interface DxfDrawing {
   xrefs?: Array<{ name: string; path: string; units?: number }>;
   model: Ent[];
   paper?: Ent[];
+  /** The paper layout's name, default "Sheet". */
+  layoutName?: string;
+  /** The plot style table the paper layout names, as saved. */
+  plotStyles?: string;
+  /** The paper layout's paper units: 0 inches (the default here), 1 millimetres. */
+  paperUnits?: 0 | 1;
+  /** False for a drawing without LAYOUT objects or a paper space, as R12 has none. */
+  layouts?: boolean;
   /** What the entity kinds above do not cover, written as group codes. */
   raw?: DxfRaw;
 }
@@ -212,9 +234,10 @@ function isInteger(code: number): boolean {
   return (
     (code >= 60 && code <= 99) ||
     (code >= 170 && code <= 179) ||
-    (code >= 270 && code <= 289) ||
+    (code >= 270 && code <= 299) ||
     (code >= 370 && code <= 389) ||
     (code >= 400 && code <= 409) ||
+    (code >= 420 && code <= 459) ||
     (code >= 1060 && code <= 1071)
   );
 }
@@ -259,6 +282,7 @@ function pageMap(codepage: string): Map<string, number> {
 }
 
 let page = new Map<string, number>();
+let frozenHandles = new Map<string, string>();
 
 function dxfText(s: string): string {
   let out = '';
@@ -306,13 +330,17 @@ export function writeDxf(d: DxfDrawing): Buffer {
   const modelLayout = o.handle();
   const paperLayout = o.handle();
   const record: Record<string, string> = {};
+  const layouts = d.layouts !== false;
   const blockNames = [
     '*Model_Space',
-    '*Paper_Space',
+    ...(layouts ? ['*Paper_Space'] : []),
     ...(d.blocks ?? []).map((b) => b.name),
     ...(d.xrefs ?? []).map((x) => x.name),
   ];
   for (const name of blockNames) record[name] = o.handle();
+  const layerHandle = new Map<string, string>();
+  for (const l of layers) layerHandle.set(l.name, o.handle());
+  frozenHandles = layerHandle;
 
   // HEADER
   o.g(0, 'SECTION');
@@ -387,13 +415,19 @@ export function writeDxf(d: DxfDrawing): Buffer {
   });
   table('LAYER', layers.length, () => {
     for (const l of layers) {
-      entry('LAYER', 'AcDbLayerTableRecord', tables.LAYER as string);
+      entry(
+        'LAYER',
+        'AcDbLayerTableRecord',
+        tables.LAYER as string,
+        layerHandle.get(l.name),
+      );
       o.g(2, l.name);
       o.g(70, (l.frozen ? 1 : 0) | (l.locked ? 4 : 0) | (l.dependent ? 16 : 0));
       o.g(62, l.off ? -l.color : l.color);
       o.g(6, l.linetype ?? 'Continuous');
-      o.g(370, -3);
-      o.g(390, '0');
+      if (l.plot === false) o.g(290, 0);
+      o.g(370, l.lw ?? -3);
+      o.g(390, l.pstyle ?? '0');
     }
   });
   table('STYLE', styles.length, () => {
@@ -440,7 +474,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
         o.g(102, '}');
       }
       o.g(2, name);
-      if (name === '*Model_Space') o.g(340, modelLayout);
+      if (name === '*Model_Space' && layouts) o.g(340, modelLayout);
       if (name === '*Paper_Space') o.g(340, paperLayout);
       const units = d.xrefs?.find((x) => x.name === name)?.units;
       if (units !== undefined) o.g(70, units);
@@ -482,7 +516,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
     o.g(100, 'AcDbBlockEnd');
   };
   block('*Model_Space', 0, [0, 0, 0], '', [], false);
-  block('*Paper_Space', 0, [0, 0, 0], '', [], true);
+  if (layouts) block('*Paper_Space', 0, [0, 0, 0], '', [], true);
   for (const b of d.blocks ?? []) {
     const hasAtt = b.entities.some((e) => e.kind === 'ATTDEF');
     // Flag 1 marks an unnamed block, such as the one an associative array uses.
@@ -511,6 +545,8 @@ export function writeDxf(d: DxfDrawing): Buffer {
       );
   };
   raw(d.raw?.model);
+  if (!layouts && d.paper?.length)
+    throw new Error('a drawing without layouts has no paper space');
   for (const e of d.paper ?? [])
     entity(o, e, record['*Paper_Space'] as string, true);
   raw(d.raw?.paper);
@@ -526,8 +562,10 @@ export function writeDxf(d: DxfDrawing): Buffer {
   o.g(281, 1);
   o.g(3, 'ACAD_GROUP');
   o.g(350, groupDict);
-  o.g(3, 'ACAD_LAYOUT');
-  o.g(350, layoutDict);
+  if (layouts) {
+    o.g(3, 'ACAD_LAYOUT');
+    o.g(350, layoutDict);
+  }
   for (const [name, handle] of d.raw?.root ?? []) {
     o.g(3, name);
     o.g(350, handle);
@@ -537,82 +575,100 @@ export function writeDxf(d: DxfDrawing): Buffer {
   o.g(330, root);
   o.g(100, 'AcDbDictionary');
   o.g(281, 1);
-  o.g(0, 'DICTIONARY');
-  o.g(5, layoutDict);
-  o.g(330, root);
-  o.g(100, 'AcDbDictionary');
-  o.g(281, 1);
-  o.g(3, 'Model');
-  o.g(350, modelLayout);
-  o.g(3, 'Sheet');
-  o.g(350, paperLayout);
-  const layout = (handle: string, name: string, tab: number, br: string) => {
-    o.g(0, 'LAYOUT');
-    o.g(5, handle);
-    o.g(330, layoutDict);
-    o.g(100, 'AcDbPlotSettings');
-    o.g(1, '');
-    o.g(4, '');
-    o.g(6, '');
-    o.g(40, 0);
-    o.g(41, 0);
-    o.g(42, 0);
-    o.g(43, 0);
-    o.g(44, 0);
-    o.g(45, 0);
-    o.g(46, 0);
-    o.g(47, 0);
-    o.g(48, 0);
-    o.g(49, 0);
-    o.g(140, 0);
-    o.g(141, 0);
-    o.g(142, 1);
-    o.g(143, 1);
-    o.g(70, 688);
-    o.g(72, 0);
-    o.g(73, 0);
-    o.g(74, 5);
-    o.g(7, '');
-    o.g(75, 16);
-    o.g(147, 1);
-    o.g(148, 0);
-    o.g(149, 0);
-    o.g(100, 'AcDbLayout');
-    o.g(1, name);
-    o.g(70, 1);
-    o.g(71, tab);
-    o.g(10, 0);
-    o.g(20, 0);
-    o.g(11, 420);
-    o.g(21, 297);
-    o.g(12, 0);
-    o.g(22, 0);
-    o.g(32, 0);
-    o.g(14, 0);
-    o.g(24, 0);
-    o.g(34, 0);
-    o.g(15, 0);
-    o.g(25, 0);
-    o.g(35, 0);
-    o.g(146, 0);
-    o.g(13, 0);
-    o.g(23, 0);
-    o.g(33, 0);
-    o.g(16, 1);
-    o.g(26, 0);
-    o.g(36, 0);
-    o.g(17, 0);
-    o.g(27, 1);
-    o.g(37, 0);
-    o.g(76, 0);
-    o.g(330, br);
-  };
-  layout(modelLayout, 'Model', 0, record['*Model_Space'] as string);
-  layout(paperLayout, 'Sheet', 1, record['*Paper_Space'] as string);
+  if (layouts) writeLayouts();
   raw(d.raw?.objects);
   o.g(0, 'ENDSEC');
   o.g(0, 'EOF');
   return Buffer.from(o.text(), 'latin1');
+
+  function writeLayouts(): void {
+    o.g(0, 'DICTIONARY');
+    o.g(5, layoutDict);
+    o.g(330, root);
+    o.g(100, 'AcDbDictionary');
+    o.g(281, 1);
+    o.g(3, 'Model');
+    o.g(350, modelLayout);
+    o.g(3, d.layoutName ?? 'Sheet');
+    o.g(350, paperLayout);
+    const layout = (
+      handle: string,
+      name: string,
+      tab: number,
+      br: string,
+      styles = '',
+      paperUnits = 0,
+    ) => {
+      o.g(0, 'LAYOUT');
+      o.g(5, handle);
+      o.g(330, layoutDict);
+      o.g(100, 'AcDbPlotSettings');
+      o.g(1, '');
+      o.g(4, '');
+      o.g(6, '');
+      o.g(40, 0);
+      o.g(41, 0);
+      o.g(42, 0);
+      o.g(43, 0);
+      o.g(44, 0);
+      o.g(45, 0);
+      o.g(46, 0);
+      o.g(47, 0);
+      o.g(48, 0);
+      o.g(49, 0);
+      o.g(140, 0);
+      o.g(141, 0);
+      o.g(142, 1);
+      o.g(143, 1);
+      o.g(70, 688);
+      o.g(72, paperUnits);
+      o.g(73, 0);
+      o.g(74, 5);
+      o.g(7, styles);
+      o.g(75, 16);
+      o.g(147, 1);
+      o.g(148, 0);
+      o.g(149, 0);
+      o.g(100, 'AcDbLayout');
+      o.g(1, name);
+      o.g(70, 1);
+      o.g(71, tab);
+      o.g(10, 0);
+      o.g(20, 0);
+      o.g(11, 420);
+      o.g(21, 297);
+      o.g(12, 0);
+      o.g(22, 0);
+      o.g(32, 0);
+      o.g(14, 0);
+      o.g(24, 0);
+      o.g(34, 0);
+      o.g(15, 0);
+      o.g(25, 0);
+      o.g(35, 0);
+      o.g(146, 0);
+      o.g(13, 0);
+      o.g(23, 0);
+      o.g(33, 0);
+      o.g(16, 1);
+      o.g(26, 0);
+      o.g(36, 0);
+      o.g(17, 0);
+      o.g(27, 1);
+      o.g(37, 0);
+      o.g(76, 0);
+      o.g(330, br);
+    };
+    layout(modelLayout, 'Model', 0, record['*Model_Space'] as string);
+    layout(
+      paperLayout,
+      d.layoutName ?? 'Sheet',
+      1,
+      record['*Paper_Space'] as string,
+      d.plotStyles,
+      d.paperUnits,
+    );
+  }
 }
 
 function common(
@@ -620,7 +676,7 @@ function common(
   type: string,
   owner: string,
   paper: boolean,
-  e: { layer: string; linetype?: string; color?: number },
+  e: { layer: string; linetype?: string; color?: number; lw?: number },
   handle = o.handle(),
 ): string {
   o.g(0, type);
@@ -631,6 +687,7 @@ function common(
   o.g(8, e.layer);
   if (e.linetype) o.g(6, e.linetype);
   if (e.color !== undefined) o.g(62, e.color);
+  if (e.lw !== undefined) o.g(370, e.lw);
   return handle;
 }
 
@@ -770,6 +827,12 @@ function entity(o: Out, e: Ent, owner: string, paper: boolean): void {
       if (e.target) point(o, 17, e.target);
       o.g(45, e.viewHeight);
       if (e.twist) o.g(51, e.twist);
+      for (const name of e.frozen ?? []) {
+        const h = frozenHandles.get(name);
+        if (!h) throw new Error(`no layer ${name} to freeze`);
+        o.g(331, h);
+      }
+      o.g(90, (e.off ? 0x20000 : 0) | (e.clipShape ? 0x10000 : 0) | 0x8000);
       return;
     case 'INSERT': {
       const h = o.handle();

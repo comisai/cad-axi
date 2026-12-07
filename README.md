@@ -62,6 +62,9 @@ cad-axi runs <file> --layer L            connected runs with the size labels bes
 cad-axi overlap <file> --region A --region B
                                          what view B adds to view A, for two views of one floor
 cad-axi render <file> --out f.svg        a picture to look at
+cad-axi layouts <file>                   each layout's viewports: box, scale, model box, frozen layers
+cad-axi plot <file> --layout L --out f.pdf
+                                         a layout as its plot draws it, as PDF or SVG
 cad-axi diff <a> <b>                     what changed between two drawings
 cad-axi check <file>                     print each verdict and exit 1 if any check fails
 cad-axi create --spec s.json --out f.dwg a new drawing from a closed specification
@@ -74,6 +77,17 @@ cad-axi version                          the package, engine and ACadSharp versi
 `cad-axi help <command>` gives each command's flags. Takeoffs measure plan length in world XY. Pass `--3d` to measure in XYZ and check `length_mode` in the result.
 
 `cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. Its `model_views` line says how many model boxes the layout viewports show and how many print on the same place of the sheet. `--full` gives each viewport's scale and `view_box`, and the `overlaid_viewports` pairs with their model offset. `cad-axi overlap <file> --region <A> --region <B>` then says how much of view B, by layer or group and by block, view A already holds, so the two views are not added. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. A conflicting `--units` exits with a usage error. Takeoff lengths are printed in metres once the unit is known.
+
+`cad-axi plot <file> --layout <name> --out sheet.pdf` (or `.svg`) draws a layout as AutoCAD's plot of it would, at its paper size: the layout's paper space, then each viewport's model view, cut to the viewport and scaled by it. It leaves out the layers frozen in that viewport, the layers that do not plot, and the layers that are off or frozen. A viewport's frame plots on its own layer, so a frame on a layer that does not plot is not drawn.
+
+- **Colours.** When the layout names a plot style table, colour-dependent (`.ctb`) or named (`.stb`), and the drawing's folder holds it (or the folder `--styles` names), colours and lineweights go through it; otherwise `colors` says screen colours were used and why. It never picks a table the layout does not name. With a `.stb`, each object takes the plot style its layer or itself names; `colors` counts the objects whose style the table lacks, plotted in their own colour.
+- **Text.** The PDF embeds the TrueType font each text style names, found in the drawing's folder or the folder `--fonts` names, else the bundled Noto Sans and Noto Sans Hebrew (SIL Open Font License, `assets/fonts/`); `fonts` names each font it could not use and why, such as a CAD shape font (`.shx`). Hebrew and Arabic read right to left, with numbers and Latin words inside them in reading order. A character no font has is left out, never drawn as `?`, and `texts_missing_characters` counts it.
+- **Hatches.** Solid hatches are filled, pattern hatches drawn as their pattern lines, a gradient filled in its colour; a pattern too dense to draw is filled in its colour. `hatches` counts each.
+- **Linetypes.** Dashed and dotted lines plot with their linetype's dashes, scaled by `LTSCALE`, the object's own scale and, in viewports, `PSLTSCALE`. Dashes finer than 0.1 mm on paper are drawn whole, and `linetypes` counts them.
+- **Matching an office's plot.** An office often plots with layers hidden and a plot style table it picks at plot time; neither is saved in the drawing. When the owner says or shows which, `--hide-layers <name,...>` leaves those layers out, `--only-layers <name,...>` plots only those, as if the others were frozen in every viewport and in paper space, and `--plot-style <file.ctb|file.stb>` applies a table in place of the one the layout names. Names are exact; an unknown one is refused with the drawing's layers. `layers_chosen` and `colors` say what was applied.
+- **Also.** Transparency and text background masks are plotted, a mask over what is drawn before its text only. Raster images, wipeouts, OLE objects and underlays are not, and `not_drawn` counts them by kind.
+
+One paper unit is one millimetre or inch, as the layout's page setup says, or the drawing's units when it has none; the page is the extents of what the layout plots, or `--region`. It refuses, naming what is missing, a layout the drawing does not have, a drawing with no paper layouts, and a viewport it cannot draw: one clipped to an outline, twisted, not a plan view or in perspective. `cad-axi layouts <file>` lists each layout's viewports with their box on the sheet, scale, the model box they show and the layers frozen in them, the plot style table each layout names and whether it was found, and the paper size.
 
 `cad-axi info <file> --full` lists external drawing references with their filenames and folders relative to the host drawing where known. The `availability` field in these rows and in `blocks --full` reports `present`, `missing` or `unchecked`. A present reference is a local file whose geometry is still outside the takeoff. `cad-axi texts <file> --full` shows the raw text and identifies legacy Hebrew decoding.
 
