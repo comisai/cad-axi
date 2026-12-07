@@ -151,6 +151,8 @@ export interface DxfLayer {
   plot?: boolean;
   /** Lineweight in hundredths of a millimetre; default -3, the default. */
   lw?: number;
+  /** The handle of its named plot style's placeholder object. */
+  pstyle?: string;
 }
 
 export interface DxfDrawing {
@@ -235,6 +237,7 @@ function isInteger(code: number): boolean {
     (code >= 270 && code <= 299) ||
     (code >= 370 && code <= 389) ||
     (code >= 400 && code <= 409) ||
+    (code >= 420 && code <= 459) ||
     (code >= 1060 && code <= 1071)
   );
 }
@@ -424,7 +427,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
       o.g(6, l.linetype ?? 'Continuous');
       if (l.plot === false) o.g(290, 0);
       o.g(370, l.lw ?? -3);
-      o.g(390, '0');
+      o.g(390, l.pstyle ?? '0');
     }
   });
   table('STYLE', styles.length, () => {

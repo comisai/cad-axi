@@ -5,19 +5,22 @@ import { describe, it } from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { type DxfDrawing, writeDxf } from '../fixtures/dxf.ts';
 import {
+  featureSheet,
+  HEBREW_FLOOR_DRAWN,
   NO_LAYOUTS,
   plotSheet,
   VIEWPORT_1,
   VIEWPORT_2,
   writeCtb,
+  writeStb,
 } from '../fixtures/plot.ts';
 import { body, rowsOf, runBinary, tempDir } from '../helpers.ts';
 
 const RED = '#ff0000';
-const GREEN = '#00a000';
+const GREEN = '#00ff00';
 const BLUE = '#0000ff';
-const MAGENTA = '#c000c0';
-const CYAN = '#00a0a0';
+const MAGENTA = '#ff00ff';
+const CYAN = '#00ffff';
 
 function folder(drawing: DxfDrawing, files: Record<string, Buffer> = {}) {
   const dir = tempDir();
@@ -60,6 +63,71 @@ const within = (
       y >= b.y0 - 1e-6 &&
       y <= b.y1 + 1e-6,
   );
+
+/** The objects of a PDF this tool wrote, by number: dictionary and stream. */
+function pdfObjects(pdf: Buffer): Map<number, { dict: string; data: Buffer }> {
+  const text = pdf.toString('latin1');
+  const out = new Map<number, { dict: string; data: Buffer }>();
+  for (const m of text.matchAll(/(\d+) 0 obj\n/g)) {
+    const at = (m.index as number) + m[0].length;
+    const end = text.indexOf('\nendobj', at);
+    const body = text.slice(at, end);
+    const s = body.indexOf('stream\n');
+    if (s < 0) {
+      out.set(Number(m[1]), { dict: body, data: Buffer.alloc(0) });
+      continue;
+    }
+    const raw = pdf.subarray(at + s + 7, at + body.lastIndexOf('\nendstream'));
+    out.set(Number(m[1]), {
+      dict: body.slice(0, s),
+      data: /FlateDecode/.test(body.slice(0, s)) ? inflateSync(raw) : raw,
+    });
+  }
+  return out;
+}
+
+/**
+ * The text a PDF draws, block by block, read back through each font's
+ * ToUnicode map, as a viewer copies it: glyphs in drawing order.
+ */
+function pdfText(pdf: Buffer): string[] {
+  const objects = pdfObjects(pdf);
+  const page = [...objects.values()].find((o) =>
+    /\/Type \/Page\b/.test(o.dict),
+  );
+  assert.ok(page, 'a page');
+  const maps = new Map<string, Map<string, string>>();
+  for (const m of page.dict.matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+    const font = objects.get(Number(m[2]));
+    const uni = /\/ToUnicode (\d+) 0 R/.exec(font?.dict ?? '');
+    assert.ok(uni, `a ToUnicode map for ${m[1]}`);
+    const cmap = objects.get(Number(uni[1]))?.data.toString('latin1') ?? '';
+    const map = new Map<string, string>();
+    for (const e of cmap.matchAll(/<([0-9A-F]{4})> <([0-9A-F]+)>/g))
+      map.set(
+        e[1] as string,
+        Buffer.from(e[2] as string, 'hex')
+          .swap16()
+          .toString('utf16le'),
+      );
+    maps.set(m[1] as string, map);
+  }
+  const contents = /\/Contents (\d+) 0 R/.exec(page.dict);
+  const ops = objects.get(Number(contents?.[1]))?.data.toString('latin1') ?? '';
+  const blocks: string[] = [];
+  for (const bt of ops.matchAll(/BT ([\s\S]*?) ET/g)) {
+    let text = '';
+    for (const run of (bt[1] as string).matchAll(
+      /\/(F\d+) [^<]*<([0-9A-F]*)> Tj/g,
+    )) {
+      const map = maps.get(run[1] as string);
+      for (const g of (run[2] as string).match(/.{4}/g) ?? [])
+        text += map?.get(g) ?? '\ufffd';
+    }
+    blocks.push(text);
+  }
+  return blocks;
+}
 
 const pageOf = (out: Record<string, unknown>) =>
   String(out.page_box).split(',').map(Number);
@@ -145,9 +213,11 @@ describe('plot', () => {
     const end = text.indexOf('endstream', start);
     const content = inflateSync(pdf.subarray(start, end)).toString('latin1');
     assert.match(content, /1 0 0 RG/, 'red strokes');
-    assert.match(content, /0 0\.627 0 RG/, 'green strokes');
+    assert.match(content, /0 1 0 RG/, 'green strokes');
     assert.doesNotMatch(content, /0 0 1 RG/, 'no blue: N does not plot');
-    assert.match(content, /\(SHEET\) Tj/);
+    // Text is drawn in an embedded font, and reads back as it was written.
+    assert.match(text, /\/FontFile2 \d+ 0 R/);
+    assert.ok(pdfText(pdf).includes('SHEET'));
   });
 
   it('maps colours and lineweights through the plot style table the layout names, when the folder holds it', async () => {
@@ -253,6 +323,142 @@ describe('plot', () => {
       0,
     );
     assert.ok(all.some((s) => s.color === GREEN && within(s, VIEWPORT_2)));
+  });
+
+  it('draws Hebrew right to left with its number in reading order, in an embedded font, and names what no font has', async () => {
+    const dir = folder(featureSheet());
+    const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.pdf');
+    assert.equal(r.code, 0, r.stdout);
+    const pdf = readFileSync(join(dir, 'sheet.pdf'));
+    assert.match(pdf.toString('latin1'), /\/FontName \/NotoSansHebrew-Regular/);
+    const texts = pdfText(pdf);
+    assert.ok(texts.includes(HEBREW_FLOOR_DRAWN), texts.join(' | '));
+    // The character no font has is left out, never drawn as a question mark.
+    assert.ok(texts.includes('Z'), texts.join(' | '));
+    assert.ok(texts.every((t) => !/[?\ufffd]/.test(t)));
+    assert.match(
+      String(r.out.texts_missing_characters),
+      /texts: 1, characters: 1/,
+    );
+    assert.match(String(r.out.fonts), /embedded .*NotoSansHebrew-Regular/);
+  });
+
+  it('fills solid hatches and draws pattern hatches as their lines, never as outlines', async () => {
+    const dir = folder(featureSheet());
+    const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.svg');
+    assert.equal(r.code, 0, r.stdout);
+    const svg = readFileSync(join(dir, 'sheet.svg'), 'utf8');
+    assert.equal(
+      [...svg.matchAll(/fill="#ff0000" fill-rule="evenodd"/g)].length,
+      1,
+      'the solid hatch, filled',
+    );
+    const green = strokes(svg, pageOf(r.out)).filter((s) => s.color === GREEN);
+    // Level lines 5 apart across the 40 by 40 square: y = 10, 15, ... 45.
+    assert.equal(green.length, 8);
+    for (const s of green) {
+      assert.deepEqual(
+        s.points.map((p) => p[0]).sort((a, b) => a - b),
+        [60, 100],
+      );
+      assert.equal(s.points[0]?.[1], s.points[1]?.[1]);
+    }
+    assert.match(String(r.out.hatches), /solid, filled: 2/);
+    assert.match(
+      String(r.out.hatches),
+      /pattern, drawn as its pattern lines: 1/,
+    );
+  });
+
+  it('plots a transparent hatch with its transparency, and a text background over the lines behind it', async () => {
+    const dir = folder(featureSheet());
+    const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.svg');
+    assert.equal(r.code, 0, r.stdout);
+    const svg = readFileSync(join(dir, 'sheet.svg'), 'utf8');
+    const half =
+      /fill="#00ff00" fill-rule="evenodd" fill-opacity="([\d.]+)"/.exec(svg);
+    assert.ok(half, 'the half transparent hatch');
+    assert.ok(Math.abs(Number(half[1]) - 0.5) < 0.02);
+    assert.match(String(r.out.transparency), /transparency: 1/);
+    // The note's mask is drawn after the dashed line and before the text.
+    const mask = svg.indexOf('fill="#ffffff" stroke="none"');
+    assert.ok(mask > svg.lastIndexOf('stroke="#0000ff"'));
+    assert.ok(mask < svg.indexOf('>NOTE<'));
+    assert.match(String(r.out.text_backgrounds), /drawn: 1/);
+
+    const p = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.pdf');
+    assert.equal(p.code, 0, p.stdout);
+    assert.match(
+      readFileSync(join(dir, 'sheet.pdf')).toString('latin1'),
+      /\/Type \/ExtGState \/ca 0\.5\d* \/CA 0\.5\d*/,
+    );
+  });
+
+  it("draws a line on a dashed layer with its linetype's dashes", async () => {
+    const dir = folder(featureSheet());
+    const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.svg');
+    assert.equal(r.code, 0, r.stdout);
+    const blue = strokes(
+      readFileSync(join(dir, 'sheet.svg'), 'utf8'),
+      pageOf(r.out),
+    ).filter((s) => s.color === BLUE);
+    // 90 long, dashes of 10 with gaps of 5: six dashes.
+    assert.deepEqual(
+      blue.map((s) => s.points.map((p) => p[0])),
+      [
+        [10, 20],
+        [25, 35],
+        [40, 50],
+        [55, 65],
+        [70, 80],
+        [85, 95],
+      ],
+    );
+    assert.match(String(r.out.linetypes), /dashes: 1/);
+  });
+
+  it('maps named plot styles through the .stb the layout names, from DXF and from a DWG copy', async () => {
+    const stb = writeStb({ Heavy: { rgb: [0, 0, 128], lineweight: 0.7 } });
+    const dir = folder(featureSheet({ plotStyles: 'named.stb' }), {
+      'named.stb': stb,
+    });
+    const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.svg');
+    assert.equal(r.code, 0, r.stdout);
+    assert.match(String(r.out.colors), /named plot style table named\.stb/);
+    const svg = readFileSync(join(dir, 'sheet.svg'), 'utf8');
+    // Layer A names Heavy: its hatch and text plot navy; G names none.
+    assert.equal([...svg.matchAll(/fill="#000080"/g)].length, 2);
+    assert.doesNotMatch(svg, /#ff0000/);
+    assert.match(svg, /stroke="#00ff00"/);
+
+    const plain = folder(
+      featureSheet({ plotStyles: 'named.stb', hatches: false }),
+      {
+        'named.stb': stb,
+      },
+    );
+    const c = await runBinary(
+      ['convert', 'sheet.dxf', '--out', 'sheet.dwg'],
+      plain,
+    );
+    assert.equal(c.code, 0, c.stdout);
+    const d = await runBinary(
+      ['plot', 'sheet.dwg', '--layout', 'Sheet', '--out', 'sheet.svg'],
+      plain,
+    );
+    assert.equal(d.code, 0, d.stdout);
+    const dwgSvg = readFileSync(join(plain, 'sheet.svg'), 'utf8');
+    assert.match(dwgSvg, /<text[^>]*fill="#000080"/);
+  });
+
+  it('says screen colours were used when the named table is not in the folder', async () => {
+    const dir = folder(featureSheet({ plotStyles: 'named.stb' }));
+    const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.svg');
+    assert.equal(r.code, 0, r.stdout);
+    assert.match(
+      String(r.out.colors),
+      /screen colou?rs.*named\.stb.*not in the drawing's folder/,
+    );
   });
 
   it('refuses an --out that is not a PDF or SVG', async () => {
