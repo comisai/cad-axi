@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.XData;
 using CSMath;
@@ -30,6 +31,13 @@ internal static class Entities
             // Hundredths of a millimetre; -2 by block, -3 the default. Left
             // out when by layer.
             if (e.LineWeight != ACadSharp.LineWeightType.ByLayer) w.WriteNumber("lw", (short)e.LineWeight);
+            // Transparency in percent, 0 opaque to 90; 100 by block; absent by layer.
+            if (!e.Transparency.IsByLayer) w.WriteNumber("tr", e.Transparency.Value);
+            // A named plot style of the entity's own: its name, or "?" when
+            // the name is not found; by block as "ByBlock".
+            if (e.PlotStyle == PlotStyleType.PlotstyleById)
+                w.WriteString("pstyle", e.Document is { } d && Reader.PlotStyleNames(d).GetValueOrDefault(e.PlotStyleHandle) is { } n ? n : "?");
+            else if (e.PlotStyle == PlotStyleType.ByBlock) w.WriteString("pstyle", "ByBlock");
             if (!unitEvidenceOnly) Xdata(w, e);
             Geometry(w, e, unitEvidenceOnly);
         });
@@ -156,6 +164,20 @@ internal static class Entities
                 w.WriteString("style", m.Style?.Name ?? "");
                 Json.Num(w, "width", Json.Safe(m.RectangleWidth));
                 w.WriteNumber("attach", (int)m.AttachmentPoint);
+                // A background fill or mask: 1 its own colour, 2 the drawing
+                // window's colour, and how far it reaches past the text.
+                var fill = m.BackgroundFillFlags & (BackgroundFillFlags.UseBackgroundFillColor | BackgroundFillFlags.UseDrawingWindowColor);
+                if (!unitEvidenceOnly && fill != BackgroundFillFlags.None)
+                {
+                    w.WriteNumber("bg", (int)fill);
+                    if (!fill.HasFlag(BackgroundFillFlags.UseDrawingWindowColor))
+                    {
+                        var c = m.BackgroundColor;
+                        w.WriteNumber("bg_color", c.IsTrueColor ? c.GetApproxIndex() : c.Index);
+                        if (c.IsTrueColor) w.WriteString("bg_rgb", $"#{c.R:x2}{c.G:x2}{c.B:x2}");
+                    }
+                    Json.Num(w, "bg_scale", Json.Safe(m.BackgroundScale));
+                }
                 Normal(w, m.Normal);
                 break;
             case TableEntity table:
@@ -224,6 +246,25 @@ internal static class Entities
             case Hatch hatch:
                 w.WriteString("pattern", hatch.Pattern?.Name ?? "");
                 w.WriteBoolean("solid", hatch.IsSolid);
+                if (hatch.GradientColor is { Enabled: true }) w.WriteBoolean("gradient", true);
+                // Pattern lines as stored, scaled and turned: angle, base
+                // point, offset, then the dash lengths.
+                if (!hatch.IsSolid && !unitEvidenceOnly && hatch.Pattern?.Lines is { Count: > 0 } lines)
+                {
+                    w.WriteStartArray("plines");
+                    foreach (var pl in lines.Take(64))
+                    {
+                        w.WriteStartArray();
+                        Json.Value(w, pl.Angle);
+                        Json.Value(w, pl.BasePoint.X);
+                        Json.Value(w, pl.BasePoint.Y);
+                        Json.Value(w, pl.Offset.X);
+                        Json.Value(w, pl.Offset.Y);
+                        foreach (var dash in pl.DashLengths.Take(32)) Json.Value(w, dash);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndArray();
+                }
                 if (hatch.Elevation != 0) Json.Num(w, "elev", hatch.Elevation);
                 Normal(w, hatch.Normal);
                 w.WriteStartArray("loops");

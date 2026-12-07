@@ -1,0 +1,122 @@
+diff --git a/src/ACadSharp/Entities/Entity.cs b/src/ACadSharp/Entities/Entity.cs
+index b85d2dd..f6d1dcb 100644
+--- a/src/ACadSharp/Entities/Entity.cs
++++ b/src/ACadSharp/Entities/Entity.cs
+@@ -122,6 +122,12 @@ public abstract class Entity : CadObject, IEntity
+ 	[DxfCodeValue(380)]
+ 	public PlotStyleType PlotStyle { get; set; } = PlotStyleType.ByLayer;
+ 
++	/// <summary>
++	/// Handle of the plot style name placeholder the entity names, when its
++	/// plot style is <see cref="PlotStyleType.PlotstyleById"/>; 0 otherwise.
++	/// </summary>
++	public ulong PlotStyleHandle { get; set; }
++
+ 	/// <summary>
+ 	/// Gets the list of proxy geometries for this entity.
+ 	/// </summary>
+diff --git a/src/ACadSharp/Tables/Layer.cs b/src/ACadSharp/Tables/Layer.cs
+index 010c6a0..c8a9151 100644
+--- a/src/ACadSharp/Tables/Layer.cs
++++ b/src/ACadSharp/Tables/Layer.cs
+@@ -137,6 +137,19 @@ public class Layer : TableEntry
+ 	[DxfCodeValue(DxfReferenceType.Unprocess, 390)]
+ 	public ulong PlotStyleName { get; internal set; } = 0;
+ 
++	/// <summary>
++	/// The plot style handle to write: <see cref="PlotStyleName"/> when it
++	/// names a plot style placeholder of the document, otherwise 0.
++	/// </summary>
++	internal ulong PlotStyleNameToWrite()
++	{
++		return this.PlotStyleName != 0
++			&& this.Document != null
++			&& this.Document.TryGetCadObject(this.PlotStyleName, out Objects.AcdbPlaceHolder _)
++			? this.PlotStyleName
++			: 0;
++	}
++
+ 	/// <inheritdoc/>
+ 	public override string SubclassMarker => DxfSubclassMarker.Layer;
+ 
+diff --git a/src/ACadSharp/IO/Templates/CadLayerTemplate.cs b/src/ACadSharp/IO/Templates/CadLayerTemplate.cs
+index 03e09a7..370c68c 100644
+--- a/src/ACadSharp/IO/Templates/CadLayerTemplate.cs
++++ b/src/ACadSharp/IO/Templates/CadLayerTemplate.cs
+@@ -28,7 +28,8 @@ namespace ACadSharp.IO.Templates
+ 
+ 			base.build(builder);
+ 
+-			//this.CadObject.PlotStyleName = builder.GetCadObject(PlotStyleHandle);
++			if (this.PlotStyleHandle != 0)
++				this.CadObject.PlotStyleName = this.PlotStyleHandle;
+ 
+ 			if (builder.TryGetCadObject(this.MaterialHandle, out Material material))
+ 			{
+diff --git a/src/ACadSharp/IO/DWG/DwgStreamReaders/DwgObjectReader.cs b/src/ACadSharp/IO/DWG/DwgStreamReaders/DwgObjectReader.cs
+index 49a71dc..0672263 100644
+--- a/src/ACadSharp/IO/DWG/DwgStreamReaders/DwgObjectReader.cs
++++ b/src/ACadSharp/IO/DWG/DwgStreamReaders/DwgObjectReader.cs
+@@ -2039,10 +2039,12 @@ namespace ACadSharp.IO.DWG
+ 
+ 			//R2000 +:
+ 			//Plotstyle flags	BB	00 = bylayer, 01 = byblock, 11 = plotstyle handle present at end of object
+-			if (this._objectReader.Read2Bits() == 3)
++			byte plotStyleBits = this._objectReader.Read2Bits();
++			entity.PlotStyle = (PlotStyleType)plotStyleBits;
++			if (plotStyleBits == 3)
+ 			{
+ 				//PLOTSTYLE (hard pointer) present if plotstyle flags were 11
+-				long plotstyleFlags = (long)this.handleReference();
++				entity.PlotStyleHandle = this.handleReference();
+ 			}
+ 
+ 			//R2007 +:
+diff --git a/src/ACadSharp/IO/DWG/DwgStreamWriters/DwgObjectWriter.cs b/src/ACadSharp/IO/DWG/DwgStreamWriters/DwgObjectWriter.cs
+index c8a0735..200700a 100644
+--- a/src/ACadSharp/IO/DWG/DwgStreamWriters/DwgObjectWriter.cs
++++ b/src/ACadSharp/IO/DWG/DwgStreamWriters/DwgObjectWriter.cs
+@@ -1260,7 +1260,8 @@ internal partial class DwgObjectWriter : DwgSectionIO
+ 		if (this.R2000Plus)
+ 		{
+ 			//H 390 Plotstyle (hard pointer), by default points to PLACEHOLDER with handle 0x0f.
+-			this._writer.HandleReference(DwgReferenceType.HardPointer, 0);
++			//The layer's named plot style, when it names one the document holds.
++			this._writer.HandleReference(DwgReferenceType.HardPointer, layer.PlotStyleNameToWrite());
+ 		}
+ 
+ 		//R2007+:
+diff --git a/src/ACadSharp/IO/DXF/DxfStreamReader/DxfObjectsSectionReader.cs b/src/ACadSharp/IO/DXF/DxfStreamReader/DxfObjectsSectionReader.cs
+index 630898c..df7e54d 100644
+--- a/src/ACadSharp/IO/DXF/DxfStreamReader/DxfObjectsSectionReader.cs
++++ b/src/ACadSharp/IO/DXF/DxfStreamReader/DxfObjectsSectionReader.cs
+@@ -1074,11 +1074,9 @@ internal class DxfObjectsSectionReader : DxfSectionReaderBase
+ 				tmp.DefaultEntryHandle = this._reader.ValueAsHandle;
+ 				return true;
+ 			default:
+-				if (!this.tryAssignCurrentValue(template.CadObject, map))
+-				{
+-					return this.readDictionary(template, map);
+-				}
+-				return true;
++				// The entries, as a plain dictionary reads them: assigning them
++				// by the map first lost every entry.
++				return this.readDictionary(template, map);
+ 		}
+ 	}
+ 
+diff --git a/src/ACadSharp/IO/DXF/DxfStreamWriter/DxfTablesSectionWriter.cs b/src/ACadSharp/IO/DXF/DxfStreamWriter/DxfTablesSectionWriter.cs
+index 9fee9ba..71b3f9b 100644
+--- a/src/ACadSharp/IO/DXF/DxfStreamWriter/DxfTablesSectionWriter.cs
++++ b/src/ACadSharp/IO/DXF/DxfStreamWriter/DxfTablesSectionWriter.cs
+@@ -218,8 +218,8 @@ internal class DxfTablesSectionWriter : DxfSectionWriterBase
+ 
+ 		this._writer.Write(370, (short)layer.LineWeight, map);
+ 
+-		//this._writer.Write(390, layer.PlotStyleName, map);
+-		this._writer.Write(390, (ulong)0, map);
++		//The layer's named plot style, when it names one the document holds.
++		this._writer.Write(390, layer.PlotStyleNameToWrite(), map);
+ 	}
+ 
+ 	private void writeLineType(LineType linetype, DxfClassMap map)
