@@ -350,6 +350,22 @@ export function featureSheet(
               [90, 3],
               [63, 256],
               [45, 1.5],
+              // A frame line drawn after the note, through its mask: it
+              // stays on top, as a mask covers only what is drawn before it.
+              [0, 'LINE'],
+              [5, 'A014'],
+              [330, '$PAPER'],
+              [100, 'AcDbEntity'],
+              [67, 1],
+              [8, 'G'],
+              [62, 6],
+              [100, 'AcDbLine'],
+              [10, 30],
+              [20, 104],
+              [30, 0],
+              [11, 60],
+              [21, 104],
+              [31, 0],
             ],
       objects: [
         [0, 'ACDBDICTIONARYWDFLT'],

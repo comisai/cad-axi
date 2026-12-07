@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { inflateSync } from 'node:zlib';
@@ -380,10 +380,21 @@ describe('plot', () => {
     assert.ok(half, 'the half transparent hatch');
     assert.ok(Math.abs(Number(half[1]) - 0.5) < 0.02);
     assert.match(String(r.out.transparency), /transparency: 1/);
-    // The note's mask is drawn after the dashed line and before the text.
+    // The note's mask is drawn after the dashed line drawn before it, and
+    // before the frame line drawn after it and the text.
     const mask = svg.indexOf('fill="#ffffff" stroke="none"');
     assert.ok(mask > svg.lastIndexOf('stroke="#0000ff"'));
+    assert.ok(mask < svg.indexOf('stroke="#ff00ff"'));
     assert.ok(mask < svg.indexOf('>NOTE<'));
+    // It spans the text as laid, not the 20 wide column the note may wrap
+    // to: past the text by the border, (1.5 - 1) / 2 of the height, each side.
+    const ring =
+      /<path d="M([\d.]+) [\d.]+L([\d.]+) [\d.]+L[^"]*" fill="#ffffff" stroke="none"/.exec(
+        svg,
+      );
+    assert.ok(ring);
+    const maskWidth = Number(ring[2]) - Number(ring[1]);
+    assert.ok(maskWidth > 2 && maskWidth < 18, String(maskWidth));
     assert.match(String(r.out.text_backgrounds), /drawn: 1/);
 
     const p = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.pdf');
@@ -459,6 +470,191 @@ describe('plot', () => {
       String(r.out.colors),
       /screen colou?rs.*named\.stb.*not in the drawing's folder/,
     );
+  });
+
+  it('leaves out the layers --hide-layers names, as if frozen everywhere, an insert on one with all it holds', async () => {
+    const dir = folder(plotSheet());
+    const r = await plot(
+      dir,
+      '--layout',
+      'Sheet',
+      '--out',
+      'sheet.svg',
+      '--hide-layers',
+      'G',
+    );
+    assert.equal(r.code, 0, r.stdout);
+    const all = strokes(
+      readFileSync(join(dir, 'sheet.svg'), 'utf8'),
+      pageOf(r.out),
+    );
+    const two = all.filter((s) => within(s, VIEWPORT_2));
+    assert.equal(all.filter((s) => s.color === GREEN).length, 0);
+    assert.ok(
+      two.some((s) => s.color === RED),
+      'A still plots',
+    );
+    // The block's line on A goes with the insert on G.
+    assert.equal(
+      two.filter(
+        (s) =>
+          s.color === RED &&
+          s.points.every((p) => Math.abs(p[1] - 82.5) < 1e-3),
+      ).length,
+      0,
+    );
+    assert.match(
+      String(r.out.layers_chosen),
+      /--hide-layers left out 1 layer: G/,
+    );
+    // A viewport's own frozen list is reported as before.
+    assert.deepEqual(
+      rowsOf(r.out, 'viewports').map((v) => v.frozen),
+      ['G', null],
+    );
+  });
+
+  it('plots only the layers --only-layers names', async () => {
+    const dir = folder(plotSheet());
+    const r = await plot(
+      dir,
+      '--layout',
+      'Sheet',
+      '--out',
+      'sheet.svg',
+      '--only-layers',
+      ' G ',
+    );
+    assert.equal(r.code, 0, r.stdout);
+    const all = strokes(
+      readFileSync(join(dir, 'sheet.svg'), 'utf8'),
+      pageOf(r.out),
+    );
+    assert.equal(all.filter((s) => s.color === RED).length, 0, 'no A');
+    assert.ok(
+      all.some((s) => s.color === GREEN && within(s, VIEWPORT_2)),
+      'G in viewport 2',
+    );
+    assert.equal(
+      all.filter((s) => s.color === GREEN && within(s, VIEWPORT_1)).length,
+      0,
+      'G stays frozen in viewport 1',
+    );
+    assert.match(
+      String(r.out.layers_chosen),
+      /--only-layers plotted 1 layer: G; \d+ layers left out in all/,
+    );
+  });
+
+  it('refuses a layer name the drawing does not have, listing the layers it has', async () => {
+    const dir = folder(plotSheet());
+    for (const flag of ['--hide-layers', '--only-layers']) {
+      const r = await plot(
+        dir,
+        '--layout',
+        'Sheet',
+        '--out',
+        'sheet.svg',
+        flag,
+        'G,Nope,a',
+      );
+      assert.notEqual(r.code, 0);
+      assert.equal(r.out.code, 'not_found');
+      const message = String(r.out.message);
+      assert.match(message, /does not have: Nope, a\./);
+      assert.match(message, /Its layers: .*\bA\b.*\bG\b/);
+    }
+  });
+
+  it('applies the table --plot-style names, in place of the one the layout names, and says so', async () => {
+    const ctb = writeCtb({ 1: { rgb: [0, 0, 0], lineweight: 0.5 } });
+    const dir = folder(plotSheet());
+    mkdirSync(join(dir, 'pens'));
+    writeFileSync(join(dir, 'pens', 'office.ctb'), ctb);
+    const r = await plot(
+      dir,
+      '--layout',
+      'Sheet',
+      '--out',
+      'sheet.svg',
+      '--plot-style',
+      'pens/office.ctb',
+    );
+    assert.equal(r.code, 0, r.stdout);
+    assert.match(
+      String(r.out.colors),
+      /colour-dependent plot style table office\.ctb, from --plot-style \(the layout names none\)/,
+    );
+    const all = strokes(
+      readFileSync(join(dir, 'sheet.svg'), 'utf8'),
+      pageOf(r.out),
+    );
+    assert.equal(all.filter((s) => s.color === RED).length, 0);
+    assert.ok(
+      all.some(
+        (s) =>
+          s.color === '#000000' && s.width === 0.5 && within(s, VIEWPORT_1),
+      ),
+    );
+
+    // In place of the table the layout names, even when the folder holds it.
+    const named = folder(plotSheet({ plotStyles: 'plot.ctb' }), {
+      'plot.ctb': writeCtb({ 1: { rgb: [0, 0, 255] } }),
+      'office.ctb': ctb,
+    });
+    const o = await plot(
+      named,
+      '--layout',
+      'Sheet',
+      '--out',
+      'sheet.svg',
+      '--plot-style',
+      'office.ctb',
+    );
+    assert.equal(o.code, 0, o.stdout);
+    assert.match(String(o.out.colors), /in place of plot\.ctb/);
+    assert.doesNotMatch(
+      readFileSync(join(named, 'sheet.svg'), 'utf8'),
+      /stroke="#0000ff"/,
+    );
+  });
+
+  it('refuses a --plot-style that is missing, not a table, or of the other kind', async () => {
+    const dir = folder(plotSheet(), {
+      'pens.txt': Buffer.from('pens'),
+      'swapped.ctb': writeStb({ Heavy: { rgb: [0, 0, 0] } }),
+    });
+    const missing = await plot(
+      dir,
+      '--layout',
+      'Sheet',
+      '--out',
+      'a.svg',
+      '--plot-style',
+      'none.ctb',
+    );
+    assert.equal(missing.out.code, 'not_found');
+    assert.match(String(missing.out.message), /none\.ctb/);
+    const text = await plot(
+      dir,
+      '--layout',
+      'Sheet',
+      '--out',
+      'b.svg',
+      '--plot-style',
+      'pens.txt',
+    );
+    assert.equal(text.code, 2);
+    const swapped = await plot(
+      dir,
+      '--layout',
+      'Sheet',
+      '--out',
+      'c.svg',
+      '--plot-style',
+      'swapped.ctb',
+    );
+    assert.equal(swapped.out.code, 'damaged');
   });
 
   it('refuses an --out that is not a PDF or SVG', async () => {

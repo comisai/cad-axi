@@ -201,6 +201,28 @@ describe('hatch patterns and linetypes', () => {
     assert.equal(patternSegments([square], [[0, 0, 0, 0, 0.001]], 1000), null);
   });
 
+  it('starts each repeat of a dashed pattern line at its own base point, moved along by the offset', () => {
+    const box = [
+      [0, 0],
+      [20, 0],
+      [20, 10],
+      [0, 10],
+    ];
+    // Dashes 5 on, 5 off; each repeat 2 up and 5 along, as a brick or
+    // herringbone pattern staggers its rows.
+    const segments = patternSegments([box], [[0, 0, 0, 5, 2, 5, -5]], 1000);
+    assert.ok(segments);
+    const starts = (y: number) =>
+      segments
+        .filter(([a]) => a[1] === y)
+        .map(([a]) => a[0])
+        .sort((p, q) => p - q);
+    assert.deepEqual(starts(0), [0, 10]);
+    assert.deepEqual(starts(2), [5, 15]);
+    assert.deepEqual(starts(4), [0, 10]);
+    assert.deepEqual(starts(6), [5, 15]);
+  });
+
   it('breaks an outline into its linetype dashes', () => {
     const pieces = dashOutline(
       [
