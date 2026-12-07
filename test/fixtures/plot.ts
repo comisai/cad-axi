@@ -1,7 +1,8 @@
 // An invented sheet to plot: one layout, a paper view and two viewports
 // onto the same model box, at 1:10 and 1:20. Layer G is frozen in the first
 // viewport only, N does not plot, OFF is off and FRZ is frozen everywhere;
-// A shows everywhere. A block inserted on G holds a line on layer 0 and one
+// A shows everywhere. The two viewports lie on N, as offices keep their
+// frames off the plot. A block inserted on G holds a line on layer 0 and one
 // on A: freezing G in a viewport hides both there. Names and numbers are
 // made up.
 import { deflateSync } from 'node:zlib';
@@ -22,6 +23,7 @@ export function plotSheet(
 ): DxfDrawing {
   return {
     units: 4,
+    paperUnits: 1,
     layers: [
       { name: 'A', color: 1 },
       { name: 'G', color: 3 },
@@ -77,7 +79,7 @@ export function plotSheet(
       },
       {
         kind: 'VIEWPORT',
-        layer: '0',
+        layer: 'N',
         center: [100, 100],
         width: 100,
         height: 100,
@@ -88,7 +90,7 @@ export function plotSheet(
       },
       {
         kind: 'VIEWPORT',
-        layer: '0',
+        layer: 'N',
         center: [300, 100],
         width: 100,
         height: 100,

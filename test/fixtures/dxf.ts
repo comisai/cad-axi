@@ -176,6 +176,8 @@ export interface DxfDrawing {
   layoutName?: string;
   /** The plot style table the paper layout names, as saved. */
   plotStyles?: string;
+  /** The paper layout's paper units: 0 inches (the default here), 1 millimetres. */
+  paperUnits?: 0 | 1;
   /** False for a drawing without LAYOUT objects or a paper space, as R12 has none. */
   layouts?: boolean;
   /** What the entity kinds above do not cover, written as group codes. */
@@ -592,6 +594,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
       tab: number,
       br: string,
       styles = '',
+      paperUnits = 0,
     ) => {
       o.g(0, 'LAYOUT');
       o.g(5, handle);
@@ -615,7 +618,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
       o.g(142, 1);
       o.g(143, 1);
       o.g(70, 688);
-      o.g(72, 0);
+      o.g(72, paperUnits);
       o.g(73, 0);
       o.g(74, 5);
       o.g(7, styles);
@@ -660,6 +663,7 @@ export function writeDxf(d: DxfDrawing): Buffer {
       1,
       record['*Paper_Space'] as string,
       d.plotStyles,
+      d.paperUnits,
     );
   }
 }

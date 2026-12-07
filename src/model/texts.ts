@@ -22,7 +22,7 @@ import {
   mtextPlain,
   unicodeEscapes,
 } from './text.ts';
-import { walk } from './world.ts';
+import { type WalkOptions, walk } from './world.ts';
 
 export interface TextItem {
   h: string;
@@ -43,6 +43,9 @@ export interface TextItem {
   backwards: boolean;
   hidden: boolean;
   depth: number;
+  /** Colour index, by layer and block resolved, and its RGB for a true colour. */
+  color: number;
+  rgb?: string;
 }
 
 function place(
@@ -66,6 +69,7 @@ function place(
 export function collectTexts(
   d: Drawing,
   owners: readonly string[],
+  options: WalkOptions = {},
 ): TextItem[] {
   // Which styles write Hebrew on Latin keys, decided over the whole drawing.
   const samples: Array<{ style: string; raw: string }> = [];
@@ -125,6 +129,8 @@ export function collectTexts(
     insert: string | null,
     hidden: boolean,
     depth: number,
+    color: number,
+    rgb: string | undefined,
   ) => {
     const raw = e.raw ?? '';
     const style = e.style ?? '';
@@ -160,10 +166,12 @@ export function collectTexts(
       backwards: e.backwards === true || backwardsStyle.has(style),
       hidden,
       depth,
+      color,
+      ...(rgb ? { rgb } : {}),
     });
   };
   const instancesOf = placer();
-  for (const item of walk(d, owners)) {
+  for (const item of walk(d, owners, options)) {
     const e = item.e;
     if (e.kind === 'TEXT' || e.kind === 'MTEXT')
       add(
@@ -175,6 +183,8 @@ export function collectTexts(
         item.insert,
         item.hidden,
         item.depth,
+        item.color,
+        item.rgb,
       );
     else if (e.kind === 'INSERT' && e.attribs?.length) {
       // An array insert shows its attributes at every column and row.
@@ -196,6 +206,8 @@ export function collectTexts(
             item.insert,
             item.hidden,
             item.depth,
+            item.color,
+            item.rgb,
           );
         }
       }

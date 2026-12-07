@@ -16,7 +16,19 @@ export interface Header {
   extmin?: P3;
   extmax?: P3;
   ltscale: number;
-  layouts: Array<{ name: string; block: string; tab: number }>;
+  layouts: LayoutInfo[];
+}
+
+export interface LayoutInfo {
+  name: string;
+  block: string;
+  tab: number;
+  /** The plot style table it names, by file name only. */
+  styles?: string;
+  /** Whether it plots with that table. */
+  plot_styles?: boolean;
+  /** 0 inches, 1 millimetres, 2 pixels. */
+  paper_units?: number;
 }
 
 /** Non-graphical objects of one type, found from the root dictionary down. */
@@ -43,6 +55,8 @@ export interface Layer {
   frozen: boolean;
   locked: boolean;
   plot: boolean;
+  /** Hundredths of a millimetre; -3 the default. */
+  lw?: number;
   color: number;
   rgb?: string;
   linetype: string;
@@ -106,6 +120,8 @@ export interface Entity {
   rgb?: string;
   lt: string;
   lts?: number;
+  /** Hundredths of a millimetre; -2 by block, -3 the default; absent by layer. */
+  lw?: number;
   invisible?: boolean;
   /** A digest of the entity's extended data, when it has any. */
   xd?: string;
@@ -232,6 +248,14 @@ export interface Entity {
   twist?: number;
   target?: P3;
   view_dir?: P3;
+  /** Viewport: layers frozen in this viewport only. */
+  frozen?: string[];
+  /** Viewport: turned off. */
+  off?: boolean;
+  /** Viewport: clipped to an outline other than its rectangle. */
+  clip_shape?: boolean;
+  /** Viewport: a perspective view. */
+  perspective?: boolean;
   /** VIEWPORT: the handle of the visual style it shows with, if any. */
   vstyle?: string;
   class?: string;

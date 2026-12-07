@@ -208,7 +208,7 @@ describe('plot', () => {
     const r = await plot(dir, '--layout', 'Sheet', '--out', 'sheet.svg');
     assert.notEqual(r.code, 0);
     assert.equal(r.out.code, 'unsupported');
-    assert.match(String(r.out.message), /viewport 3/);
+    assert.match(String(r.out.message), /Viewport 3/);
   });
 
   it('refuses a drawing with no layouts, plainly', async () => {
@@ -217,6 +217,42 @@ describe('plot', () => {
     assert.notEqual(r.code, 0);
     assert.equal(r.out.code, 'not_found');
     assert.match(String(r.out.message), /no paper layouts/);
+  });
+
+  it('reads the same from a DWG copy: frozen layers, plot flags and the table it names', async () => {
+    const ctb = writeCtb({ 1: { rgb: [0, 0, 0], lineweight: 0.5 } });
+    const dir = folder(plotSheet({ plotStyles: 'plot.ctb' }), {
+      'plot.ctb': ctb,
+    });
+    const c = await runBinary(
+      ['convert', 'sheet.dxf', '--out', 'sheet.dwg'],
+      dir,
+    );
+    assert.equal(c.code, 0, c.stdout);
+    const r = await runBinary(
+      ['plot', 'sheet.dwg', '--layout', 'Sheet', '--out', 'sheet.svg'],
+      dir,
+    );
+    assert.equal(r.code, 0, r.stdout);
+    const out = body(r.stdout);
+    assert.match(String(out.colors), /plot style table plot\.ctb/);
+    assert.deepEqual(
+      rowsOf(out, 'viewports').map((v) => [v.id, v.scale, v.frozen]),
+      [
+        [2, '1:10', 'G'],
+        [3, '1:20', null],
+      ],
+    );
+    const all = strokes(
+      readFileSync(join(dir, 'sheet.svg'), 'utf8'),
+      pageOf(out),
+    );
+    assert.equal(all.filter((s) => s.color === BLUE).length, 0);
+    assert.equal(
+      all.filter((s) => s.color === GREEN && within(s, VIEWPORT_1)).length,
+      0,
+    );
+    assert.ok(all.some((s) => s.color === GREEN && within(s, VIEWPORT_2)));
   });
 
   it('refuses an --out that is not a PDF or SVG', async () => {

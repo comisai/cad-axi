@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. No field, flag or command is renamed or removed.
+
+- New command `plot <file> --layout <name> --out <file.pdf|file.svg>`: a layout drawn as its plot draws it, at paper size. Flags `--styles <folder>`, `--region <x0,y0,x1,y1>` (paper units), `--max-points`, `--force`. The output gives `written`, `layout`, `page`, `page_box`, `paper_units`, `colors` (the plot style table used, or that screen colours were used and why), `paper`, `not_plotted`, `texts_missing_characters` (PDF only) and a `viewports` row per viewport with `id`, `scale`, `model_box`, `frozen`, `shapes`, `texts` and `state`. It refuses with `not_found` a layout the drawing does not have and a drawing with no paper layouts, with `usage` the name `Model`, with `unsupported` a viewport it cannot draw (clipped to an outline, twisted, not a plan view, perspective), and with `damaged` a named `.ctb` in the folder that cannot be read.
+- New command `layouts <file>`: a `layouts` list (`name`, `viewports`, `plot_styles`, `paper_units`) and a `viewports` row per viewport with `layout`, `id`, `box`, `scale`, `model_box`, `frozen` and `state`.
+
+### All changes
+
+- A drawing edited and sent as PDF could only be drawn from model-space pictures in screen colours: `render --space <layout>` draws only paper-space entities, and the tool read only the global on, off and frozen state of layers. `plot` now draws a layout's paper space, then each viewport's model view cut to the viewport and scaled by it, leaving out the layers frozen in that viewport, the layers whose plot flag is off, and the layers off or frozen everywhere; an insert on a layer frozen in a viewport hides its contents there. Colours and lineweights go through the colour-dependent plot style table the layout names when the drawing's folder (or `--styles`) holds it; otherwise the output says screen colours were used. It never picks a table the layout does not name.
+- The engine now reads each viewport's frozen-layer list, whether a viewport is off, clipped to an outline or a perspective view, the plot style table a layout names (by file name only), whether it plots with plot styles, its paper units, and the lineweight of layers and entities. The layer plot flag was already read.
+- `render` draws as before; the outlines it draws for each entity are now shared with `plot`.
+
 ## 0.2.7
 
 Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. The memory and time limits were measured on made-up drawings under gVisor ([engine proof §7](docs/engine-proof.md#7-memory-and-time-limits-under-gvisor)). Drawings are written as before; only the error a write gives when memory runs out changes.

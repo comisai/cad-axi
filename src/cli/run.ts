@@ -21,6 +21,7 @@ import { check, diff, renderCommand } from '../commands/compare.ts';
 import { DESCRIPTION, home, info, version } from '../commands/info.ts';
 import { measure, runs } from '../commands/measure.ts';
 import { overlap } from '../commands/overlap.ts';
+import { layouts, plot } from '../commands/plot.ts';
 import { blocks, layers, query, texts } from '../commands/tables.ts';
 import { convert, create, edit } from '../commands/write.ts';
 import { AxiError, usage } from '../errors.ts';
@@ -403,6 +404,68 @@ export const COMMANDS: readonly CommandSpec[] = [
     summary:
       'Write a picture of a space, a region or some layers as SVG, to look at',
     run: renderCommand,
+  },
+  {
+    name: 'plot',
+    args: FILE,
+    flags: {
+      layout: {
+        type: 'string',
+        required: true,
+        value: '<name>',
+        summary: 'The layout to plot; `cad-axi layouts <file>` lists them',
+      },
+      out: {
+        type: 'string',
+        required: true,
+        value: '<file.pdf|file.svg>',
+        summary: 'The plot to write, at paper size',
+      },
+      styles: {
+        type: 'string',
+        value: '<folder>',
+        summary:
+          "Also look here for the plot style table the layout names, besides the drawing's folder",
+      },
+      region: {
+        type: 'string',
+        value: '<x0,y0,x1,y1>',
+        summary:
+          'Plot this box of the sheet, in paper units; default the extents of what the layout plots',
+      },
+      'max-points': {
+        type: 'string',
+        value: '<n>',
+        summary: 'Refuse a plot with more points, default 2000000',
+      },
+      force: {
+        type: 'boolean',
+        summary: 'Replace the --out plot if it exists',
+      },
+      full: FULL_FLAG,
+      ...READ,
+    },
+    summary:
+      "Plot a layout to PDF or SVG as its plot draws it: each viewport's view, scale and frozen layers, layers that do not plot left out, colours through the layout's .ctb",
+    run: plot,
+  },
+  {
+    name: 'layouts',
+    args: FILE,
+    flags: {
+      styles: {
+        type: 'string',
+        value: '<folder>',
+        summary:
+          "Also look here for each layout's plot style table, besides the drawing's folder",
+      },
+      limit: { ...LIMIT_FLAG, summary: 'Viewport rows to show, default 50' },
+      full: FULL_FLAG,
+      ...READ,
+    },
+    summary:
+      "Each layout's viewports: box on the sheet, scale, the model box shown and the layers frozen in it",
+    run: layouts,
   },
   {
     name: 'diff',
