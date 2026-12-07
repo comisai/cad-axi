@@ -83,7 +83,6 @@ export function patternSegments(
     const d: XY = [Math.cos(angle), Math.sin(angle)];
     const nrm: XY = [-d[1], d[0]];
     const step = ox * nrm[0] + oy * nrm[1];
-    const shift = ox * d[0] + oy * d[1];
     if (!(Math.abs(step) > 1e-12)) continue;
     const base = bx * nrm[0] + by * nrm[1];
     const corners = [
@@ -116,12 +115,12 @@ export function patternSegments(
       ts.sort((p, q) => p - q);
       const spans: Array<[number, number]> = [];
       for (let i = 0; i + 1 < ts.length; i += 2) {
-        // Dashes are measured from the line's own origin, moved along the
-        // line by k shifts, as the pattern defines them.
-        const phase = k * shift;
+        // Dashes are measured from this line's own origin, which the offset
+        // has already moved along the line: rows of a brick or herringbone
+        // pattern are staggered by it.
         const ok = dashed(
-          (ts[i] as number) - phase,
-          (ts[i + 1] as number) - phase,
+          ts[i] as number,
+          ts[i + 1] as number,
           dashes,
           dot,
           spans,
@@ -130,8 +129,8 @@ export function patternSegments(
         if (!ok) return null;
         for (const s of spans.splice(0)) {
           out.push([
-            [o[0] + d[0] * (s[0] + phase), o[1] + d[1] * (s[0] + phase)],
-            [o[0] + d[0] * (s[1] + phase), o[1] + d[1] * (s[1] + phase)],
+            [o[0] + d[0] * s[0], o[1] + d[1] * s[0]],
+            [o[0] + d[0] * s[1], o[1] + d[1] * s[1]],
           ]);
           if (out.length > limit) return null;
         }

@@ -29,7 +29,28 @@ export interface Fill {
   color: string;
   /** Opacity, 0 to 1; absent when opaque. */
   alpha?: number;
+  /**
+   * A mask: the number of the group's lines drawn before it, as its text is
+   * placed in the drawing's order. It covers those and not the lines after.
+   */
+  at?: number;
 }
+
+/** The masks to draw before line `i`: those placed at or before it. */
+function masksBefore(
+  masks: readonly Fill[],
+  i: number,
+  from: { next: number },
+): Fill[] {
+  const out: Fill[] = [];
+  while (from.next < masks.length && (masks[from.next]?.at ?? Infinity) <= i)
+    out.push(masks[from.next++] as Fill);
+  return out;
+}
+
+/** A group's masks in the order they are drawn among its lines. */
+const masksInOrder = (g: Group) =>
+  [...(g.masks ?? [])].sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
 
 /** A run of glyphs of one font along a text line. */
 export interface GlyphRun {
@@ -491,12 +512,12 @@ export function layoutText(
   ];
   let frame: P2[] | undefined;
   if (t.mask !== undefined && shaped.length) {
-    // The background spans the text's width, or the column it wraps to,
-    // and its lines, reaching past them by the border factor.
-    const a = t.attach && t.attach >= 1 && t.attach <= 9 ? t.attach : 1;
-    const col = (a - 1) % 3;
-    const w = Math.max(t.width ?? 0, ...widths);
-    const x0 = col === 0 ? 0 : col === 1 ? -w / 2 : -w;
+    // The background spans the lines as they are laid, not the column
+    // the text may wrap to, as a CAD program plots it: a frame drawn
+    // around the column beside the text stays whole. It reaches past
+    // them by the border factor.
+    const x0 = Math.min(...xs);
+    const w = Math.max(...xs.map((x, i) => x + (widths[i] as number))) - x0;
     const top = Math.max(...ys) + t.height;
     const bottom = Math.min(...ys);
     const m = ((t.mask - 1) / 2) * t.height;
@@ -623,7 +644,14 @@ export function plotSvg(groups: readonly Group[], page: Page): string {
       parts.push(
         `<path d="${f.rings.map(ring).join('')}" fill="${f.color}" fill-rule="evenodd"${opacity('fill', f.alpha)} stroke="none"/>`,
       );
-    for (const s of g.inks) {
+    const masks = masksInOrder(g);
+    const next = { next: 0 };
+    const mask = (f: Fill) =>
+      parts.push(
+        `<path d="${f.rings.map(ring).join('')}" fill="${f.color}" stroke="none"/>`,
+      );
+    g.inks.forEach((s, i) => {
+      for (const f of masksBefore(masks, i, next)) mask(f);
       const d = s.points
         .map((p, j) => `${j ? 'L' : 'M'}${X(p[0])} ${Y(p[1])}`)
         .join('');
@@ -632,11 +660,8 @@ export function plotSvg(groups: readonly Group[], page: Page): string {
       parts.push(
         `<path d="${d}${dot}${s.closed ? 'Z' : ''}" fill="none" stroke="${s.color}" stroke-width="${num(s.width)}" stroke-linecap="round" stroke-linejoin="round"${opacity('stroke', s.alpha)}/>`,
       );
-    }
-    for (const f of g.masks ?? [])
-      parts.push(
-        `<path d="${f.rings.map(ring).join('')}" fill="${f.color}" stroke="none"/>`,
-      );
+    });
+    for (const f of masksBefore(masks, Infinity, next)) mask(f);
     for (const t of g.texts) {
       const angle = num((-t.rotation * 180) / Math.PI);
       for (const l of t.lines) {
@@ -768,7 +793,18 @@ export function plotPdf(
     }
     let stroke = '';
     let width = Number.NaN;
-    for (const s of g.inks) {
+    const masks = masksInOrder(g);
+    const next = { next: 0 };
+    const mask = (f: Fill) => {
+      const [r] = f.rings;
+      if (!r || r.length < 3) return;
+      opacityOf(1);
+      ops.push(
+        `${pdfColor(f.color)} rg ${r.map((p, i) => `${num(p[0])} ${num(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`,
+      );
+    };
+    for (const [i, s] of g.inks.entries()) {
+      for (const f of masksBefore(masks, i, next)) mask(f);
       const [first, ...rest] = s.points;
       if (!first) continue;
       opacityOf(s.alpha);
@@ -784,13 +820,7 @@ export function plotPdf(
       ops.push(`${path.join(' ')} ${s.closed ? 's' : 'S'}`);
     }
     opacityOf(1);
-    for (const f of g.masks ?? []) {
-      const [r] = f.rings;
-      if (!r || r.length < 3) continue;
-      ops.push(
-        `${pdfColor(f.color)} rg ${r.map((p, i) => `${num(p[0])} ${num(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`,
-      );
-    }
+    for (const f of masksBefore(masks, Infinity, next)) mask(f);
     for (const t of g.texts) {
       const cos = Math.cos(t.rotation);
       const sin = Math.sin(t.rotation);

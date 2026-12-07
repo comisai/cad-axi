@@ -427,11 +427,29 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary:
           "Also look here for the plot style table the layout names, besides the drawing's folder",
       },
+      'plot-style': {
+        type: 'string',
+        value: '<file.ctb|file.stb>',
+        summary:
+          'Plot with this plot style table in place of the one the layout names, as an office plots with a table the drawing does not name',
+      },
       fonts: {
         type: 'string',
         value: '<folder>',
         summary:
           "Also look here for the TrueType fonts the text styles name, besides the drawing's folder",
+      },
+      'hide-layers': {
+        type: 'string',
+        value: '<name,...>',
+        summary:
+          'Leave out these layers, exact names separated by commas, as if frozen everywhere',
+      },
+      'only-layers': {
+        type: 'string',
+        value: '<name,...>',
+        summary:
+          'Plot only these layers, exact names separated by commas; the others as if frozen everywhere',
       },
       region: {
         type: 'string',

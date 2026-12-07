@@ -8,5 +8,9 @@
     "repo": "https://github.com/DomCR/CSUtilities.git",
     "commit": "19ed548e34623a07cc440bb1dae080cd94e6b076"
   },
-  "patches": ["unknown-objects.patch", "plot-styles.patch", "hatch-transform.patch"]
+  "patches": [
+    "unknown-objects.patch",
+    "plot-styles.patch",
+    "hatch-transform.patch"
+  ]
 }

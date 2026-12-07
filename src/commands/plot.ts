@@ -54,6 +54,8 @@ const MAX_POINTS = 5_000_000;
 const MAX_POINTS_CAP = 20_000_000;
 /** A plot style table larger than this is not one. */
 const MAX_TABLE_BYTES = 1024 * 1024;
+/** Layers named in a refusal of an unknown layer name. */
+const MAX_LAYERS_LISTED = 200;
 /** A font file larger than this is not read. */
 const MAX_FONT_BYTES = 64 * 1024 * 1024;
 /** Pattern lines one hatch may draw before it is filled instead. */
@@ -271,6 +273,92 @@ function stylesOf(
   };
 }
 
+/**
+ * A plot style table the caller names with --plot-style, in place of the
+ * one the layout names: how an office's plot is matched when the drawing
+ * does not say which table it was plotted with.
+ */
+function givenStyles(
+  path: string,
+  layout: LayoutInfo,
+  header: Drawing['header'],
+): Styles {
+  const name = basename(path);
+  const kind = /\.ctb$/i.test(name)
+    ? 'ctb'
+    : /\.stb$/i.test(name)
+      ? 'stb'
+      : null;
+  if (!kind) throw usage('--plot-style must name a .ctb or .stb file.');
+  try {
+    if (!statSync(path).isFile()) throw new Error('not a file');
+  } catch {
+    throw new AxiError(
+      'not_found',
+      `--plot-style names ${name}, which is not there. Check the path.`,
+    );
+  }
+  let table: PlotStyleTable;
+  try {
+    if (statSync(path).size > MAX_TABLE_BYTES) throw new Error('too large');
+    table = readPlotStyles(readFileSync(path));
+    if (table.kind !== kind) throw new Error('the wrong kind');
+  } catch {
+    throw new AxiError(
+      'damaged',
+      `--plot-style names ${name}, which cannot be read as a plot style table of its kind (.${kind}). Nothing was written.`,
+    );
+  }
+  const instead = layout.styles
+    ? `in place of ${layout.styles}, which the layout names`
+    : 'the layout names none';
+  // A drawing that plots by colour gives its objects no plot style names:
+  // under a named table they all take Normal.
+  const byColour =
+    kind === 'stb' && header.pstylemode === 1
+      ? '; the drawing plots with colour-dependent styles, so its objects name no plot style and take Normal'
+      : '';
+  return {
+    table,
+    note: `${kind === 'ctb' ? 'colour-dependent' : 'named'} plot style table ${name}, from --plot-style (${instead})${byColour}`,
+    found: name,
+  };
+}
+
+/** The layer names a --hide-layers or --only-layers flag gives, checked. */
+function layerFlag(
+  d: Drawing,
+  values: CommandInput['values'],
+  flag: 'hide-layers' | 'only-layers',
+): string[] | null {
+  const raw = str(values, flag);
+  if (raw === undefined) return null;
+  const names = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((n) => n.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!names.length)
+    throw usage(`--${flag} needs layer names, separated by commas.`);
+  const have = new Set(d.layers.map((l) => l.name));
+  const unknown = names.filter((n) => !have.has(n));
+  if (unknown.length) {
+    const all = d.layers.map((l) => l.name);
+    const shown =
+      all.length > MAX_LAYERS_LISTED
+        ? `${all.slice(0, MAX_LAYERS_LISTED).join(', ')}, and ${all.length - MAX_LAYERS_LISTED} more (run \`cad-axi layers <file>\`)`
+        : all.join(', ');
+    throw new AxiError(
+      'not_found',
+      `--${flag} names ${plural(unknown.length, 'layer')} the drawing does not have: ${unknown.join(', ')}. Names are exact, case included. Its layers: ${shown}. Nothing was written.`,
+    );
+  }
+  return names;
+}
+
 // --- Fonts --------------------------------------------------------------
 
 interface Fonts {
@@ -429,6 +517,11 @@ interface Pen {
 
 class Sheet {
   readonly groups: Group[] = [];
+  /**
+   * Where each masked text falls among a group's lines, in the drawing's
+   * order: by the insert it lies in and its handle.
+   */
+  private readonly maskAt = new WeakMap<Group, Map<string, number>>();
   readonly tally: Tally = {
     solidFills: 0,
     patternLines: 0,
@@ -627,6 +720,14 @@ class Sheet {
   /** Draw one entity of a space onto a group. */
   item(g: Group, item: WorldItem, src: Source): number {
     const e = item.e;
+    if (e.kind === 'MTEXT' && e.bg) {
+      let at = this.maskAt.get(g);
+      if (!at) {
+        at = new Map();
+        this.maskAt.set(g, at);
+      }
+      at.set(`${item.insert ?? ''}/${e.h}`, g.inks.length);
+    }
     if (UNDRAWN.has(e.kind)) {
       this.tally.undrawn.set(e.kind, (this.tally.undrawn.get(e.kind) ?? 0) + 1);
       return 0;
@@ -707,9 +808,11 @@ class Sheet {
         ? '#ffffff'
         : this.style(t.mask.color, t.mask.rgb, -3, t.pstyle).color;
       g.masks ??= [];
+      const at = this.maskAt.get(g)?.get(`${t.insert ?? ''}/${t.h}`);
       g.masks.push({
         rings: [laid.frame.map((p) => src.map(p))],
         color,
+        ...(at === undefined ? {} : { at }),
       });
       this.tally.masks++;
     }
@@ -766,6 +869,25 @@ function notPlotted(d: Drawing): string | null {
   return out.length > 30
     ? `${out.slice(0, 30).join(', ')}, and ${out.length - 30} more`
     : out.join(', ');
+}
+
+/** What --only-layers and --hide-layers left out, by name. */
+function layersChosen(
+  only: readonly string[] | null,
+  hide: readonly string[] | null,
+  left: number,
+): string | null {
+  const parts: string[] = [];
+  if (only)
+    parts.push(
+      `--only-layers plotted ${plural(only.length, 'layer')}: ${only.join(', ')}`,
+    );
+  if (hide)
+    parts.push(
+      `--hide-layers left out ${plural(hide.length, 'layer')}: ${hide.join(', ')}`,
+    );
+  if (!parts.length) return null;
+  return `${parts.join('; ')}; ${plural(left, 'layer')} left out in all, as if frozen in every viewport and in paper space`;
 }
 
 /** Counts as `label: n` items, for what the plot drew and how. */
@@ -829,6 +951,7 @@ export async function plot(input: CommandInput): Promise<string> {
       '--layout <name> is required: the layout to plot. Run `cad-axi layouts <file>` to list them.',
     );
   const stylesFolder = str(input.values, 'styles');
+  const styleFile = str(input.values, 'plot-style');
   const fontsFolder = str(input.values, 'fonts');
   const region = regionOf(input.values);
   const limit = positiveInt(
@@ -848,12 +971,21 @@ export async function plot(input: CommandInput): Promise<string> {
         `Viewport ${v.e.id ?? v.e.h} of the layout cannot be plotted: ${why}. Nothing was written.`,
       );
   }
-  const styles = stylesOf(
-    layout,
-    drawingPath,
-    stylesFolder ? resolvePath(input.io, stylesFolder) : null,
-    true,
-  );
+  const styles = styleFile
+    ? givenStyles(resolvePath(input.io, styleFile), layout, d.header)
+    : stylesOf(
+        layout,
+        drawingPath,
+        stylesFolder ? resolvePath(input.io, stylesFolder) : null,
+        true,
+      );
+  // Layers the caller leaves out, as if frozen in every viewport and in
+  // paper space: an insert on one hides what it holds.
+  const only = layerFlag(d, input.values, 'only-layers');
+  const hide = layerFlag(d, input.values, 'hide-layers');
+  const chosen = new Set<string>(hide ?? []);
+  if (only)
+    for (const l of d.layers) if (!only.includes(l.name)) chosen.add(l.name);
   const units = sheetUnits(layout, d.header);
   const fonts = fontsOf(
     d,
@@ -868,7 +1000,10 @@ export async function plot(input: CommandInput): Promise<string> {
     limit,
     fonts,
   );
-  sheet.lineweights = layout.plot_styles !== false || layout.plot_lw !== false;
+  sheet.lineweights =
+    styleFile !== undefined ||
+    layout.plot_styles !== false ||
+    layout.plot_lw !== false;
   const layers = layerMap(d);
   const plots = (layer: string) => layers.get(layer)?.plot !== false;
   const ltscale = d.header.ltscale > 0 ? d.header.ltscale : 1;
@@ -907,13 +1042,17 @@ export async function plot(input: CommandInput): Promise<string> {
     };
     const group: Group = { clip: paper, fills: [], inks: [], texts: [] };
     const frozen = new Set(v.e.frozen ?? []);
+    const left = new Set([...frozen, ...chosen]);
     let shapes = 0;
-    for (const item of walk(d, model, { dimensions: true, frozen })) {
+    for (const item of walk(d, model, { dimensions: true, frozen: left })) {
       if (item.hidden || !plots(item.layer)) continue;
       shapes += sheet.item(group, item, src);
     }
     let shown = 0;
-    for (const t of collectTexts(d, model, { dimensions: true, frozen })) {
+    for (const t of collectTexts(d, model, {
+      dimensions: true,
+      frozen: left,
+    })) {
       if (t.hidden || !plots(t.layer) || !textIn(t, viewBox)) continue;
       if (sheet.text(group, t, src)) shown++;
     }
@@ -942,7 +1081,10 @@ export async function plot(input: CommandInput): Promise<string> {
   };
   const paperGroup: Group = { fills: [], inks: [], texts: [] };
   let paperShapes = 0;
-  for (const item of walk(d, [layout.block], { dimensions: true })) {
+  for (const item of walk(d, [layout.block], {
+    dimensions: true,
+    frozen: chosen,
+  })) {
     if (item.hidden || !plots(item.layer)) continue;
     const e = item.e;
     if (e.kind === 'VIEWPORT') {
@@ -974,7 +1116,10 @@ export async function plot(input: CommandInput): Promise<string> {
     paperShapes += sheet.item(paperGroup, item, paperSrc);
   }
   let paperTexts = 0;
-  for (const t of collectTexts(d, [layout.block], { dimensions: true })) {
+  for (const t of collectTexts(d, [layout.block], {
+    dimensions: true,
+    frozen: chosen,
+  })) {
     if (t.hidden || !plots(t.layer)) continue;
     if (sheet.text(paperGroup, t, paperSrc)) paperTexts++;
   }
@@ -1033,6 +1178,7 @@ export async function plot(input: CommandInput): Promise<string> {
       colors: told.colors,
       paper: `${plural(paperShapes, 'shape')}, ${plural(paperTexts, 'text')}`,
       not_plotted: notPlotted(d),
+      layers_chosen: layersChosen(only, hide, chosen.size),
       fonts: fontNote,
       texts_missing_characters: told.missing,
       hatches: told.hatches,
