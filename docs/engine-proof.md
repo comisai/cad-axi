@@ -72,3 +72,37 @@ The first figure of each pair is x64, the second arm64. Real drawings hold heavi
 - **T10, the private pass over the owner's DWG files,** waits for A2. The owner's earlier drawing folder held PDFs and spreadsheets, no DWG.
 - **The rest of T2's settings** (branch protection, the tag rule, the npm environment) are applied after this pull request's checks exist.
 - **Fuzzing** (T26) and the front end (M3) come next.
+
+## 7. Memory and time limits under gVisor
+
+Run on 2026-12-06 on an x64 lane host with gVisor (`runsc`), on made-up drawings: a grid of lines, closed polylines, circles and texts on four layers. `b1600k.dxf` holds 1.6 million entities in 248 MB; `b800k.dwg` holds 800,000 in 16 MB. Each run is one container with a memory limit, the size of a 5.5 GiB workbench unless noted. "Host peak" is the container's `memory.peak` on the host.
+
+**Address-space limit.** gVisor enforces `RLIMIT_AS` on the NativeAOT engine.
+
+| Run | Limits | Result | Host peak |
+| --- | --- | --- | --- |
+| `b1600k.dxf`, engine alone | none but the heap cap of 60% | read, 177 s | 3.68 GB |
+| `b1600k.dxf`, engine alone | `ulimit -v` 2 GiB, no heap setting | `out_of_memory` after 62 s | 1.17 GB |
+| `b800k.dwg`, engine alone | `ulimit -v` 1 GiB, no heap setting | refused for memory after 20 s | 0.49 GB |
+| `b1600k.dxf`, `cad-axi info --full`, 3 GiB container | the front end's share: heap 1.8 GiB, address space 2.28 GiB | `out_of_memory` after 67 s; the container lives | 2.08 GB |
+
+The same read natively takes 24 to 30 s with a 2.8 to 3.0 GB peak, so gVisor takes about six times as long; `b800k.dwg` takes 14 s natively and 59 s under gVisor.
+
+**What the limit needs** (natively, x64):
+
+- **The collector's reservation.** With a heap cap and no region range, the collector reserves about five times the cap in address space: 17.8 GB for a 3.3 GiB cap. Under an address-space limit below that, it falls back, but with a heap cap above the limit it can collect without end instead of failing: a 3.3 GiB cap under a 1 GiB limit ran for two minutes on 0.47 GB and did not finish. `DOTNET_GCRegionRange` set to the heap cap keeps the reservation to the cap. It costs no time: 14.2 against 14.4 s on `b800k.dwg`, 29.9 against 31.8 s on `b1600k.dxf`.
+- **The rest.** With the region range at the cap, the engine's peak address space is the cap and 270 to 340 MB more, for a 3.3 GiB cap, at every drawing size. So the front end gives an eighth of the heap and 256 MiB above it.
+- **The console.** The engine wrote standard output through .NET's console, which sets itself up at the first write and needs memory then: with the limit 256 MiB above a 1.5 GiB cap, `b800k.dwg` read through and the engine then died writing its first record (`Win32Exception` 12). Standard output is now a plain file; the same read then succeeds with 128 MiB above the cap.
+- **The error record.** Memory running out while a record was half written left the JSON writer mid-object, so the error record could not be written and the engine aborted without a record. A record cut short is now dropped and the error record follows on a line of its own, with a fixed-bytes fallback.
+- **The code.** Reading DXF, the CAD library wraps the out-of-memory exception in its own (`DxfException`), which read as `damaged`; reading failsafe, it can also report it as a note and read on. The engine now looks through inner exceptions and notes, and answers `out_of_memory` wherever memory runs out.
+
+**The front end's share in a 5.5 GiB container** (heap 3.3 GiB, address space 3.96 GiB):
+
+| Run | Result | Host peak |
+| --- | --- | --- |
+| `cad-axi info --full` on `b1600k.dxf`, alone | read, 148 s | 3.61 GB |
+| Two of them at once | the container is killed for memory after 142 s | 5.91 GB, the limit |
+
+**What the limit does not do.** Each engine is bounded on its own: 60% of the container for its heap, about 72% in all at most. A read alone reads as before, at the same peak, and one too large for its share fails alone. Two large reads at once can still take more than the container holds, as the last row shows. Running them one at a time is the caller's part: in Comis, a lock in the workbench's tool wrappers.
+
+**Time.** The engine's limit was 120 s even when `COMIS_DEADLINE` was later. The largest made-up read that fits a 5.5 GiB workbench's share took 177 s alone under gVisor, and two reads sharing the processors take longer. The engine now runs to `COMIS_DEADLINE` when it is set, at most an hour, and otherwise 600 s; `--time-limit <seconds>` sets the limit and only shortens a deadline.

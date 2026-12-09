@@ -327,6 +327,7 @@ export async function info(input: CommandInput): Promise<string> {
 export async function version(input: CommandInput): Promise<string> {
   const r = await runEngine(['probe'], {
     deadline: deadlineOf(input.io),
+    timeLimitMs: input.io.engineTimeMs,
     now: () => input.io.now().getTime(),
   });
   const p = r.last;

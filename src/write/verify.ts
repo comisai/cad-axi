@@ -321,6 +321,15 @@ function moved(e: Entity, by: P3): Entity {
   if (e.ctrl) out.ctrl = e.ctrl.map((p) => shifted(p, d));
   if (e.fit) out.fit = e.fit.map((p) => shifted(p, d));
   if (e.loops) out.loops = e.loops.map((l) => l.map((p) => shifted(p, d)));
+  // A hatch's pattern lines move with it: their base points, not their
+  // offsets, which are directions.
+  if (e.plines)
+    out.plines = e.plines.map(([angle = 0, x = 0, y = 0, ...rest]) => [
+      angle,
+      x + d[0],
+      y + d[1],
+      ...rest,
+    ]);
   if (e.attribs) out.attribs = e.attribs.map((x) => movedText(x, by));
   if (e.kind === 'LWPOLYLINE' || e.kind === 'HATCH') {
     const elev = (e.elev ?? 0) + d[2];

@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.2.8
+
+Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)), as no private release plan was available, and an AUDIT of the sample outputs in AutoCAD or DWG TrueView. A customer plan's layout was plotted privately and compared page by page with the office's own plot; nothing from it is in this repository. Writing changes in two places, both checked by the write tests and the check after each write: a layer's plot style is now kept when a drawing is written, and `edit` moving a pattern hatch keeps its pattern.
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. No field, flag or command is renamed or removed; the changes are two new commands, `plot` and `layouts`, and their outputs. The details are in the list below.
+
+- New command `plot <file> --layout <name> --out <file.pdf|file.svg>`: a layout drawn as its plot draws it, at paper size. Flags `--styles <folder>`, `--plot-style <file.ctb|file.stb>`, `--hide-layers <name,...>`, `--only-layers <name,...>`, `--fonts <folder>`, `--region <x0,y0,x1,y1>` (paper units), `--max-points` (default 5,000,000, at most 20,000,000), `--force`. The output gives `written`, `layout`, `page`, `page_box`, `paper_units`, `colors` (the plot style table used, `.ctb` or `.stb`, or that screen colours were used and why), `paper`, `not_plotted`, `layers_chosen` (the layers `--hide-layers` and `--only-layers` left out), `fonts` (the fonts embedded, and each font a text style names that could not be used, and why), `texts_missing_characters` (characters no font has, left out), `hatches`, `linetypes`, `transparency`, `text_backgrounds` and `not_drawn` (counts of how each was drawn, or not drawn), `lineweights` (when the layout plots none), and a `viewports` row per viewport with `id`, `scale`, `model_box`, `frozen`, `shapes`, `texts` and `state`. It refuses with `not_found` a layout the drawing does not have and a drawing with no paper layouts, with `usage` the name `Model`, with `unsupported` a viewport it cannot draw (clipped to an outline, twisted, not a plan view, perspective), and with `damaged` a named `.ctb` or `.stb` in the folder, or a `--plot-style` file, that cannot be read. A `--hide-layers` or `--only-layers` name the drawing does not have is refused with `not_found`, listing its layers; a missing `--plot-style` file with `not_found`.
+- New command `layouts <file>`: a `layouts` list (`name`, `viewports`, `plot_styles`, `paper_units`, `paper`) and a `viewports` row per viewport with `layout`, `id`, `box`, `scale`, `model_box`, `frozen` and `state`.
+
+### All changes
+
+- A drawing edited and sent as PDF could only be drawn from model-space pictures in screen colours: `render --space <layout>` draws only paper-space entities, and the tool read only the global on, off and frozen state of layers. `plot` now draws a layout's paper space, then each viewport's model view cut to the viewport and scaled by it, leaving out the layers frozen in that viewport, the layers whose plot flag is off, and the layers off or frozen everywhere; an insert on a layer frozen in a viewport hides its contents there. Colours and lineweights go through the colour-dependent plot style table the layout names when the drawing's folder (or `--styles`) holds it; otherwise the output says screen colours were used. It never picks a table the layout does not name.
+- The engine now reads each viewport's frozen-layer list, whether a viewport is off, clipped to an outline or a perspective view, the plot style table a layout names (by file name only), whether it plots with plot styles, its paper units, and the lineweight of layers and entities. The layer plot flag was already read.
+- `plot` writes text in embedded fonts: the TrueType font a text style names when the drawing's folder or `--fonts` holds it and it allows embedding, else Noto Sans and Noto Sans Hebrew, which the package now carries (SIL Open Font License 1.1, credited in `NOTICE`). Hebrew and Arabic are drawn right to left, with numbers and Latin words inside them in reading order and brackets mirrored. A character no font has is left out and counted, never drawn as `?`. Texts are placed by their alignment, height and width factor, and MTEXT background masks are drawn: in the drawing's order, so a frame drawn after its text stays whole, and as wide as the text, not its wrap column.
+- `plot` fills solid hatches, draws pattern hatches as their pattern lines cut to the boundary, each row's dashes staggered by the pattern's offset (brick, herringbone), and draws lines with their linetype's dashes, scaled by `LTSCALE`, the object's scale and `PSLTSCALE`. Colours follow the full AutoCAD colour index; transparency, of the object or its layer, is plotted. Raster images, wipeouts, OLE objects and underlays are counted as not drawn.
+- `plot` reads named plot style tables (`.stb`) as it reads `.ctb`: each object takes the plot style its layer or itself names.
+- `plot` can match an office's plot when the owner says or shows how it was made, as the drawing does not keep it: `--hide-layers` and `--only-layers` leave layers out as if frozen everywhere, and `--plot-style` applies a table the layout does not name. The output names what was applied.
+- `plot` measures a layout with no page setup in the drawing's units, where it assumed inches.
+- The engine, first in this change, reads each entity's and layer's plot style name, transparency, the plot settings of each layout (scale, paper size, rotation, lineweights, `PSLTSCALE`), hatch pattern lines and gradients, and MTEXT background masks. A second ACadSharp patch, `plot-styles.patch`, reads entity plot styles from DWG and layer plot styles from DXF, and keeps the layer's plot style when a drawing is written, where it wrote none ([engine/acadsharp](engine/acadsharp/README.md)).
+- `edit` moving a pattern hatch wrote it with another pattern: the CAD library turned and scaled the pattern lines again and moved their spacing. A third ACadSharp patch, `hatch-transform.patch`, moves each pattern line as the hatch moves, and the check after each write now compares the pattern lines.
+- `render` draws as before; the outlines it draws for each entity are now shared with `plot`.
+
+## 0.2.7
+
+Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. The memory and time limits were measured on made-up drawings under gVisor ([engine proof §7](docs/engine-proof.md#7-memory-and-time-limits-under-gvisor)). Drawings are written as before; only the error a write gives when memory runs out changes.
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. No field or flag is renamed or removed, but one error code is split: a caller that handles `too_large` should also handle `out_of_memory`. The details are in the list below.
+
+- New error code `out_of_memory`, in place of `too_large`, when a read needs more memory than the engine may use. It is also given, in place of `engine_failed`, when the system stops the engine for lack of memory. It has a new field, `memory_limit`: the engine's heap in bytes. The message says to run large drawing reads one at a time, never several at once. Exit code 1, as before.
+- `too_large` now means only the size or entity cap, or a picture or array over its limit. It is no longer given for memory.
+- The engine's time limit is now 600 s by default, where it was 120 s. With `COMIS_DEADLINE` set, the engine runs until the deadline, at most an hour, where it stopped at 120 s before. A read that ran out of time was refused `timed_out` at 120 s; it can now run on.
+- New flag `--time-limit <seconds>`, on every command that starts the engine: a whole number from 1 to 3600, default 600. It can only shorten a `COMIS_DEADLINE`. A value outside the range exits with a usage error.
+
+### All changes
+
+- The engine now runs under an address-space limit (`RLIMIT_AS`) of its heap, an eighth more and 256 MiB, besides its heap cap of 60% of the container's memory. It bounds everything the engine maps, so an over-large read fails alone with `out_of_memory` instead of taking memory from the rest of the container. gVisor enforces the limit. The collector's reservation is set to the heap, so it fits ([engine proof §7](docs/engine-proof.md#7-memory-and-time-limits-under-gvisor)).
+- The engine now writes its last error record when memory runs out partway through a record. Before, it could stop with no record, read as `engine_failed`. It also writes standard output as a plain file, not as the console, whose set-up needs memory at the first write.
+- The engine's time limit was 120 s even when `COMIS_DEADLINE` was later, and a large drawing under gVisor can need more. With `COMIS_DEADLINE` set the engine now runs until the deadline, at most an hour. Without it the limit is 600 s. A read that just fits a 5.5 GiB workbench took 177 s under gVisor. `--time-limit` sets the limit, and can only shorten a deadline.
+
 ## 0.2.6
 
 A private real-drawing check against 0.2.5 passed: on drawings without an array insert, every call gave byte for byte what 0.2.5 gave, apart from the version. Its drawings hold no array insert, so the array counting is covered by the tests only. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)). No private release plan was available. This release changes no writing.

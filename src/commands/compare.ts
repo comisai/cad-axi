@@ -4,20 +4,19 @@ import { writeFileSync } from 'node:fs';
 import type { CommandInput, CommandResult } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import type { Drawing, Entity } from '../model/drawing.ts';
-import { type Box, ocs, primPoints, then } from '../model/geometry.ts';
+import { type Box, ocs } from '../model/geometry.ts';
 import { collectTexts } from '../model/texts.ts';
 import { walk } from '../model/world.ts';
 import { listOutput, type Row, recordOutput } from '../output/views.ts';
+import { outlinesOf } from '../picture/shapes.ts';
 import {
   aciColor,
   boxOf,
   clipShape,
-  placed,
   type Shape,
   svg,
   textIn,
 } from '../picture/svg.ts';
-import { CURVES, worldPrims } from '../takeoff/lengths.ts';
 import {
   list,
   load,
@@ -105,24 +104,8 @@ export async function renderCommand(input: CommandInput): Promise<string> {
   for (const item of walk(d, owners, { dimensions: true })) {
     if (item.hidden && !all) continue;
     if (wanted.size && !wanted.has(item.layer)) continue;
-    const e = item.e;
-    const color = aciColor(item.color, e.rgb);
-    if (CURVES.has(e.kind)) {
-      for (const p of worldPrims(item))
-        push({ points: primPoints(p, 72), closed: false, color });
-    } else if (e.kind === 'HATCH') {
-      const m = then(ocs(e.n), item.m);
-      for (const loop of e.loops ?? [])
-        push({ points: placed(loop, m, e.elev ?? 0), closed: true, color });
-    } else if ((e.kind === 'SOLID' || e.kind === '3DFACE') && e.pts) {
-      const m = e.kind === 'SOLID' ? then(ocs(e.n), item.m) : item.m;
-      const [a, b, c, f] = placed(e.pts, m);
-      if (a && b && c && f) push({ points: [a, b, f, c], closed: true, color });
-    } else if (e.kind === 'POINT' && e.at) {
-      push({ points: placed([e.at], item.m), closed: false, color });
-    } else if (e.kind === 'LEADER' && e.pts) {
-      push({ points: placed(e.pts, item.m), closed: false, color });
-    }
+    const color = aciColor(item.color, item.e.rgb);
+    for (const o of outlinesOf(item)) push({ ...o, color });
   }
   const texts =
     input.values['no-text'] === true
@@ -211,7 +194,9 @@ function same(a: unknown, b: unknown): boolean {
 const STYLE_KEYS = new Set(['color', 'rgb', 'lt', 'lts', 'style', 'invisible']);
 const TEXT_KEYS = new Set(['raw', 'text']);
 const DATA_KEYS = new Set(['xd']);
-const IGNORED = new Set(['h', 'owner', 'layer', 'kind']);
+// The writer does not carry an entity's own named plot style, as it did not
+// before the reader read it: a copy is not refused for it.
+const IGNORED = new Set(['h', 'owner', 'layer', 'kind', 'pstyle']);
 
 /** What changed between two versions of one entity, by part. */
 export function changes(a: Entity, b: Entity): string[] {

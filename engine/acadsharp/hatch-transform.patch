@@ -1,0 +1,48 @@
+diff --git a/src/ACadSharp/Entities/Hatch.cs b/src/ACadSharp/Entities/Hatch.cs
+index efe24d4..8ee11c1 100644
+--- a/src/ACadSharp/Entities/Hatch.cs
++++ b/src/ACadSharp/Entities/Hatch.cs
+@@ -160,6 +160,9 @@ public partial class Hatch : Entity, IOrientable
+ 			p.ApplyTransform(transform);
+ 		}
+ 
++		double oldAngle = this._patternAngle;
++		double oldScale = this._patternScale;
++
+ 		XY refAxis = XY.Rotate(XY.AxisX, this._patternAngle);
+ 		refAxis = this._patternScale * refAxis;
+ 		XYZ v = transOW * new XYZ(refAxis.X, refAxis.Y, 0.0);
+@@ -171,10 +174,32 @@ public partial class Hatch : Entity, IOrientable
+ 		double patScale = axis.GetLength();
+ 		this._patternScale = patScale.IsZero() ? MathHelper.Epsilon : patScale;
+ 
+-		this.Pattern?.Update(transform.Translation.Convert<XY>(), this._patternAngle, this._patternScale);
++		// The pattern lines move with the hatch: each base point as a point,
++		// each offset as a vector, the angle and dashes by the change in the
++		// pattern's angle and scale only. HatchPattern.Update applied the
++		// whole angle and scale again, and moved the offsets.
++		this.transformPattern(transform, this._patternAngle - oldAngle,
++			oldScale.IsZero() ? 1.0 : this._patternScale / oldScale);
+ 		this.Normal = newNormal;
+ 	}
+ 
++	private void transformPattern(Transform transform, double rotation, double scale)
++	{
++		if (this.Pattern == null)
++		{
++			return;
++		}
++
++		XYZ origin = transform.ApplyTransform(XYZ.Zero);
++		foreach (HatchPattern.Line line in this.Pattern.Lines)
++		{
++			line.Angle += rotation;
++			line.BasePoint = transform.ApplyTransform(line.BasePoint.Convert<XYZ>()).Convert<XY>();
++			line.Offset = (transform.ApplyTransform(line.Offset.Convert<XYZ>()) - origin).Convert<XY>();
++			line.DashLengths = line.DashLengths.Select(d => d * scale).ToList();
++		}
++	}
++
+ 	/// <inheritdoc/>
+ 	public override CadObject Clone()
+ 	{

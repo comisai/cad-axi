@@ -27,6 +27,8 @@ export interface Io {
   now: () => Date;
   /** The folder relative paths are read from. */
   cwd: string;
+  /** The most time one engine run may take, from --time-limit. */
+  engineTimeMs?: number;
 }
 
 export type Token =

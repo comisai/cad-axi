@@ -16,7 +16,34 @@ export interface Header {
   extmin?: P3;
   extmax?: P3;
   ltscale: number;
-  layouts: Array<{ name: string; block: string; tab: number }>;
+  /** 1 colour-dependent plot styles, 0 named. */
+  pstylemode?: number;
+  layouts: LayoutInfo[];
+}
+
+export interface LayoutInfo {
+  name: string;
+  block: string;
+  tab: number;
+  /** The plot style table it names, by file name only. */
+  styles?: string;
+  /** Whether it plots with that table. */
+  plot_styles?: boolean;
+  /** 0 inches, 1 millimetres, 2 pixels. */
+  paper_units?: number;
+  /** Plot scale: paper units per drawing unit is scale_num / scale_den. */
+  scale_num?: number;
+  scale_den?: number;
+  /** Paper size in millimetres; 0 when no page is set up. */
+  paper_w?: number;
+  paper_h?: number;
+  /** Quarter turns. */
+  rotation?: number;
+  plot_type?: number;
+  /** Linetypes in viewports scaled to paper space. */
+  psltscale?: boolean;
+  /** Whether objects plot with their lineweights. */
+  plot_lw?: boolean;
 }
 
 /** Non-graphical objects of one type, found from the root dictionary down. */
@@ -43,6 +70,12 @@ export interface Layer {
   frozen: boolean;
   locked: boolean;
   plot: boolean;
+  /** Hundredths of a millimetre; -3 the default. */
+  lw?: number;
+  /** Its named plot style. */
+  pstyle?: string;
+  /** Transparency in percent; absent when opaque. */
+  tr?: number;
   color: number;
   rgb?: string;
   linetype: string;
@@ -106,6 +139,21 @@ export interface Entity {
   rgb?: string;
   lt: string;
   lts?: number;
+  /** Hundredths of a millimetre; -2 by block, -3 the default; absent by layer. */
+  lw?: number;
+  /** A named plot style of its own, "ByBlock", or "?" when not found; absent by layer. */
+  pstyle?: string;
+  /** Transparency in percent, 0 opaque to 90; 100 by block; absent by layer. */
+  tr?: number;
+  /** MTEXT: a background fill, 1 its own colour, 2 the window's; its colour and reach. */
+  bg?: number;
+  bg_color?: number;
+  bg_rgb?: string;
+  bg_scale?: number;
+  /** Hatch: a gradient fill. */
+  gradient?: boolean;
+  /** Hatch: pattern lines, each angle, base x, y, offset x, y, then dashes. */
+  plines?: number[][];
   invisible?: boolean;
   /** A digest of the entity's extended data, when it has any. */
   xd?: string;
@@ -232,6 +280,14 @@ export interface Entity {
   twist?: number;
   target?: P3;
   view_dir?: P3;
+  /** Viewport: layers frozen in this viewport only. */
+  frozen?: string[];
+  /** Viewport: turned off. */
+  off?: boolean;
+  /** Viewport: clipped to an outline other than its rectangle. */
+  clip_shape?: boolean;
+  /** Viewport: a perspective view. */
+  perspective?: boolean;
   /** VIEWPORT: the handle of the visual style it shows with, if any. */
   vstyle?: string;
   class?: string;

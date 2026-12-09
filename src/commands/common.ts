@@ -11,7 +11,12 @@ import {
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { type CacheState, ParseCache, readThrough } from '../bridge/cache.ts';
-import { enginePath, runEngine } from '../bridge/engine.ts';
+import {
+  ENGINE_TIME_CAP_MS,
+  ENGINE_TIME_MS,
+  enginePath,
+  runEngine,
+} from '../bridge/engine.ts';
 import type { CommandInput, Io, Values } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
 import {
@@ -46,6 +51,11 @@ export const MAX_BYTES_FLAG = {
   type: 'string',
   value: '<n>',
   summary: `Read files up to this many bytes, default ${MAX_BYTES}, at most ${MAX_BYTES_CAP}`,
+} as const;
+export const TIME_LIMIT_FLAG = {
+  type: 'string',
+  value: '<seconds>',
+  summary: `Give the engine this long, default ${ENGINE_TIME_MS / 1000}, at most ${ENGINE_TIME_CAP_MS / 1000}; under COMIS_DEADLINE, until then`,
 } as const;
 export const NO_CACHE_FLAG = {
   type: 'boolean',
@@ -144,6 +154,12 @@ export function resolvePath(io: Io, file: string): string {
   const expanded =
     file === '~' || file.startsWith('~/') ? homedir() + file.slice(1) : file;
   return isAbsolute(expanded) ? expanded : resolve(io.cwd, expanded);
+}
+
+/** The engine's time limit from --time-limit, in milliseconds. */
+export function timeLimitOf(values: Values): number | undefined {
+  if (str(values, 'time-limit') === undefined) return undefined;
+  return positiveInt(values, 'time-limit', 1, ENGINE_TIME_CAP_MS / 1000) * 1000;
 }
 
 /** Epoch milliseconds after which work must stop, from COMIS_DEADLINE. */
@@ -285,6 +301,7 @@ export async function readPath(
       run: (onRecord) =>
         runEngine(args, {
           deadline,
+          timeLimitMs: io.engineTimeMs,
           now: () => io.now().getTime(),
           onRecord,
         }),

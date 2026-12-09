@@ -18,6 +18,14 @@ export interface WorldItem {
   layer: string;
   linetype: string;
   color: number;
+  /** The true colour, by layer and block resolved, when there is one. */
+  rgb?: string;
+  /** The named plot style, by layer and block resolved, when there is one. */
+  pstyle?: string;
+  /** Hundredths of a millimetre, by layer and block resolved; -3 the default. */
+  lw: number;
+  /** Transparency in percent, by layer and block resolved: 0 opaque. */
+  tr: number;
   /** 0 for an entity of the space itself. */
   depth: number;
   /** The handle of the space's insert this entity lies in, or null. */
@@ -38,6 +46,11 @@ export interface WalkOptions {
   references?: boolean;
   /** Open the drawing blocks of dimensions too (for pictures). */
   dimensions?: boolean;
+  /**
+   * Layers frozen in the view being drawn, as a viewport freezes them: hidden
+   * like a layer frozen everywhere, inserts on them included.
+   */
+  frozen?: ReadonlySet<string>;
 }
 
 export function layerMap(d: Drawing): Map<string, Layer> {
@@ -55,7 +68,9 @@ export function* walk(
     const l = layers.get(name);
     return l ? !l.on || l.frozen : false;
   };
-  const frozen = (name: string) => layers.get(name)?.frozen === true;
+  const frozenHere = options.frozen ?? new Set<string>();
+  const frozen = (name: string) =>
+    layers.get(name)?.frozen === true || frozenHere.has(name);
   const kept = new Map<string, readonly Entity[]>();
   const childrenOf = (name: string): readonly Entity[] => {
     const all = d.byOwner.get(name) ?? [];
@@ -75,6 +90,10 @@ export function* walk(
       layer: string;
       linetype: string;
       color: number;
+      rgb: string | undefined;
+      pstyle: string | undefined;
+      lw: number;
+      tr: number;
       frozen: boolean;
     } | null,
     depth: number,
@@ -102,8 +121,49 @@ export function* walk(
           : e.color === 256
             ? (layerInfo?.color ?? 7)
             : e.color;
-      const hidden = off(layer) || (parent?.frozen ?? false);
-      yield { e, m, layer, linetype, color, depth, insert, block, hidden };
+      const rgb =
+        e.color === 0 && parent
+          ? parent.rgb
+          : e.color === 256
+            ? layerInfo?.rgb
+            : e.color === 0
+              ? undefined
+              : e.rgb;
+      const pstyle =
+        e.pstyle === 'ByBlock'
+          ? parent?.pstyle
+          : e.pstyle === undefined
+            ? layerInfo?.pstyle
+            : e.pstyle;
+      const tr =
+        e.tr === 100
+          ? (parent?.tr ?? 0)
+          : e.tr === undefined
+            ? (layerInfo?.tr ?? 0)
+            : e.tr;
+      const lw =
+        e.lw === -2 && parent
+          ? parent.lw
+          : e.lw === undefined || e.lw === -1
+            ? (layerInfo?.lw ?? -3)
+            : e.lw;
+      const hidden =
+        off(layer) || frozenHere.has(layer) || (parent?.frozen ?? false);
+      yield {
+        e,
+        m,
+        layer,
+        linetype,
+        color,
+        ...(rgb ? { rgb } : {}),
+        ...(pstyle ? { pstyle } : {}),
+        lw,
+        tr,
+        depth,
+        insert,
+        block,
+        hidden,
+      };
       const name =
         e.kind === 'INSERT' && options.inserts !== false
           ? e.block
@@ -127,6 +187,10 @@ export function* walk(
         layer,
         linetype,
         color,
+        rgb,
+        pstyle,
+        lw,
+        tr,
         frozen: (parent?.frozen ?? false) || frozen(layer),
       };
       const top = insert ?? e.h;

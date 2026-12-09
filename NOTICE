@@ -12,7 +12,11 @@ The package includes, unmodified or compiled in:
   Foundation and Contributors;
 - parts of the AXI runtime and the size and Hebrew text rules taken from
   drawing-axi (https://github.com/comisai/drawing-axi), MIT License;
-- the runtime dependency @toon-format/toon 4.4.0, MIT License.
+- the runtime dependency @toon-format/toon 4.4.0, MIT License;
+- the fonts Noto Sans 2.015 and Noto Sans Hebrew 3.001
+  (https://github.com/notofonts), unmodified, in assets/fonts/, SIL Open
+  Font License 1.1, Copyright 2022 The Noto Project Authors; the licence is
+  assets/fonts/OFL.txt. `plot` embeds them in the PDFs it writes.
 
 LibreDWG and ezdxf are used only in this repository's CI, as independent
 readers of what the tool writes. Nothing licensed under the GPL and nothing

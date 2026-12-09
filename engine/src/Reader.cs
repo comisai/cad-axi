@@ -83,8 +83,15 @@ internal static class Reader
 
         var e = 0;
         var w = 0;
+        var exhausted = false;
         void Note(object? sender, NotificationEventArgs n)
         {
+            // Out of memory is never a note: the read stops.
+            if (Memory.Exhausted(n.Exception))
+            {
+                exhausted = true;
+                throw new EngineError(Memory.Code);
+            }
             if (n.NotificationType == NotificationType.Error) { e++; notes?.Add("error", n.Message ?? ""); }
             else if (n.NotificationType == NotificationType.Warning)
             {
@@ -104,10 +111,12 @@ internal static class Reader
             }
             else doc = LegacyEncoding.ReadDxf(o.File, Note, out codepageAssumed);
         }
-        catch (OutOfMemoryException) { throw new EngineError("too_large"); }
+        catch (Exception x) when (exhausted || Memory.Exhausted(x)) { throw new EngineError(Memory.Code); }
         catch (EngineError) { throw; }
         catch (Exception x) when (x.GetType().Name == "CadNotSupportedException") { throw new EngineError("unsupported"); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
+        // The library may have read on past it.
+        if (exhausted) throw new EngineError(Memory.Code);
         errors = e;
         warnings = w;
         return doc;
@@ -122,7 +131,7 @@ internal static class Reader
         // A model that cannot be walked is a damaged file, not an engine fault.
         try { census = Emit(rec, doc, kind, codepageAssumed, o.File!, o.Entities, o.UnitEvidence, notes.Unlisted); }
         catch (EngineError) { throw; }
-        catch (OutOfMemoryException) { throw new EngineError("too_large"); }
+        catch (Exception x) when (Memory.Exhausted(x)) { throw new EngineError(Memory.Code); }
         catch (Exception x) { throw new EngineError("damaged", x.GetType().Name); }
         foreach (var (level, text, count) in notes.List)
             rec.Write("note", w =>
@@ -183,6 +192,8 @@ internal static class Reader
             Json.Point(w, "extmin", h.ModelSpaceExtMin, lenient: true);
             Json.Point(w, "extmax", h.ModelSpaceExtMax, lenient: true);
             w.WriteNumber("ltscale", Json.Safe(h.LineTypeScale));
+            // 1 colour-dependent plot styles, 0 named.
+            w.WriteNumber("pstylemode", (int)h.PlotStyleMode);
             w.WriteStartArray("layouts");
             foreach (var l in doc.Layouts.OrderBy(l => l.TabOrder))
             {
@@ -190,6 +201,31 @@ internal static class Reader
                 w.WriteString("name", l.Name);
                 w.WriteString("block", l.AssociatedBlock?.Name ?? "");
                 w.WriteNumber("tab", l.TabOrder);
+                // How the layout plots: the plot style table it names, by
+                // file name only, whether it plots with it, and its paper units.
+                if (StyleSheetName(l.StyleSheet) is { } styles) w.WriteString("styles", styles);
+                w.WriteBoolean("plot_styles", l.Flags.HasFlag(PlotFlags.PlotPlotStyles));
+                w.WriteNumber("paper_units", (int)l.PaperUnits);
+                // The plot scale: paper units per drawing unit is the
+                // numerator over the denominator.
+                if (double.IsFinite(l.NumeratorScale) && double.IsFinite(l.DenominatorScale))
+                {
+                    w.WriteNumber("scale_num", l.NumeratorScale);
+                    w.WriteNumber("scale_den", l.DenominatorScale);
+                }
+                // Paper size and unprintable margins in millimetres, and the
+                // plot's rotation in quarter turns.
+                if (double.IsFinite(l.PaperWidth) && double.IsFinite(l.PaperHeight))
+                {
+                    w.WriteNumber("paper_w", l.PaperWidth);
+                    w.WriteNumber("paper_h", l.PaperHeight);
+                }
+                w.WriteNumber("rotation", (int)l.PaperRotation);
+                w.WriteNumber("plot_type", (int)l.PlotType);
+                // Whether objects plot with their lineweights.
+                w.WriteBoolean("plot_lw", l.Flags.HasFlag(PlotFlags.PrintLineweights));
+                // Linetypes in viewports scaled to paper space (PSLTSCALE).
+                w.WriteBoolean("psltscale", l.LayoutFlags.HasFlag(LayoutFlags.PaperSpaceLinetypeScaling));
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -233,6 +269,10 @@ internal static class Reader
                 w.WriteBoolean("frozen", layer.Flags.HasFlag(LayerFlags.Frozen));
                 w.WriteBoolean("locked", layer.Flags.HasFlag(LayerFlags.Locked));
                 w.WriteBoolean("plot", layer.PlotFlag);
+                w.WriteNumber("lw", (short)layer.LineWeight);
+                if (LayerTransparency(layer) is > 0 and var tr) w.WriteNumber("tr", tr);
+                if (PlotStyleNames(doc).GetValueOrDefault(layer.PlotStyleName) is { } style)
+                    w.WriteString("pstyle", style);
                 Json.Color(w, layer.Color);
                 w.WriteString("linetype", layer.LineType?.Name ?? "");
                 w.WriteNumber("entities", byLayer.GetValueOrDefault(layer.Name));
@@ -378,6 +418,48 @@ internal static class Reader
 
     private static bool IsExternal(BlockRecord block) =>
         (block.Flags & (BlockTypeFlags.XRef | BlockTypeFlags.XRefOverlay)) != 0;
+
+    // A layer's transparency in percent, kept in its AcCmTransparency
+    // extended data; 0 when it has none.
+    private static int LayerTransparency(Layer layer)
+    {
+        foreach (var (app, data) in layer.ExtendedData)
+            if (app.Name == "AcCmTransparency")
+                foreach (var r in data.Records)
+                    if (r.RawValue is int v)
+                    {
+                        var t = Transparency.FromAlphaValue(v);
+                        return t.IsByLayer || t.IsByBlock ? 0 : t.Value;
+                    }
+        return 0;
+    }
+
+    private static CadDocument? namesOf;
+    private static Dictionary<ulong, string> names = [];
+
+    // Named plot styles by the handle of their placeholder, from the
+    // ACAD_PLOTSTYLENAME dictionary.
+    public static Dictionary<ulong, string> PlotStyleNames(CadDocument doc)
+    {
+        if (ReferenceEquals(namesOf, doc)) return names;
+        names = [];
+        namesOf = doc;
+        if (doc.RootDictionary is { } root
+            && root.TryGetEntry(CadDictionary.AcadPlotStyleName, out CadDictionary? styles) && styles is not null)
+            foreach (var name in styles.EntryNames)
+                if (styles.TryGetEntry(name, out NonGraphicalObject? entry) && entry is not null)
+                    names[entry.Handle] = name;
+        return names;
+    }
+
+    // The file name of a plot style table, without the folder it was saved
+    // from: the protocol carries no paths from the file.
+    private static string? StyleSheetName(string? saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved)) return null;
+        var name = saved.Trim().Split('/', '\\').Last();
+        return name.Length == 0 ? null : name;
+    }
 
     private static bool IsLayoutBlock(BlockRecord block) =>
         block.Layout is not null || block.Name.Equals(BlockRecord.ModelSpaceName, StringComparison.OrdinalIgnoreCase);

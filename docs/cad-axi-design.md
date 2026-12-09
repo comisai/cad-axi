@@ -325,6 +325,7 @@ Every edit passes five checks.
 | `unsupported` | A version or feature the engine does not handle, such as R13 DWG or an AC1021 write |
 | `unsupported_platform` | The engine cannot start on this platform, including when glibc is too old |
 | `too_large` | Over the size or entity cap |
+| `out_of_memory` | The read needed more than the engine's memory share, or the system stopped the engine for lack of memory. It fails alone; the message gives the share and says to run large reads one at a time |
 | `units_unknown` | The file states no units and `--units` was not given |
 | `unknown_layer`, `unknown_block`, `unknown_handle` | A name or handle the file does not hold |
 | `no_overlap` | `overlap` found no shift that lays view B on view A, two shifts fit almost as well, or nothing of B lies on A at the shift |
@@ -332,7 +333,7 @@ Every edit passes five checks.
 | `would_lose` | The source holds classes the writer cannot carry. `losses` is the count `info` gives; what only a DXF copy would drop is named in `dxf_only`; object types the CAD library cannot read are named in plain words in `unknown_types`, with whether only a DWG copy of the drawing's own version keeps them |
 | `exists` | The output file is already there |
 | `verify_failed` | The written file did not match what was asked |
-| `timed_out` | `COMIS_DEADLINE` came, or the engine's time limit |
+| `timed_out` | `COMIS_DEADLINE` came, or the engine's time limit (`--time-limit`) |
 | `output_too_large` | The output would be over the Comis file limit |
 | `engine_failed` | The engine crashed without a record. Treated as a security bug to reproduce with a made-up file |
 
@@ -342,8 +343,9 @@ A message never echoes a path, flag or value it was given. Exit code 2 means usa
 | --- | --- | --- |
 | Input size | 64 MiB, `--max-bytes` up to 256 MiB | Comis accepts files up to 20,000,000 bytes from the owner |
 | Entities | 2,000,000 | Bounds the model |
-| Engine heap | From the workbench's memory limit, leaving room for Node, through `DOTNET_GCHeapHardLimit` written as hex without `0x` | An address-space limit breaks a managed runtime's reservations. The engine proof measured about 2.5 KB per entity: 1 GiB would refuse drawings over about 350,000 simple entities |
-| Engine time | The earlier of `COMIS_DEADLINE` and 120 s | A file must never run forever |
+| Engine heap | 60% of the workbench's memory limit, leaving room for Node, through `DOTNET_GCHeapHardLimit` and `DOTNET_GCRegionRange` written as hex without `0x` | The engine proof measured about 2.5 KB per entity: 1 GiB would refuse drawings over about 350,000 simple entities |
+| Engine address space | The heap, an eighth more for the collector's tables, and 256 MiB, as `RLIMIT_AS` | Bounds everything the engine maps, not only its heap, so an over-large read fails alone with `out_of_memory`. gVisor enforces it; the region range keeps the collector's reservation inside it ([engine proof §7](engine-proof.md#7-memory-and-time-limits-under-gvisor)) |
+| Engine time | `COMIS_DEADLINE` when set, at most an hour; otherwise 600 s. `--time-limit <seconds>` sets it, and only shortens a deadline | A file must never run forever. A read that just fits a 5.5 GiB workbench took 177 s under gVisor |
 | Block nesting | 16 | Bounds transforms and cycles |
 | Output | 20,000,000 bytes | The Comis file limit |
 
@@ -357,7 +359,7 @@ Text from a file reaches a model. As in `drawing-axi`: control characters and bi
 
 DWG parsing has a long bug record in every implementation. ODA's advisory page lists 52 entries ([ODA advisories](https://opendesign.com/security-advisories)). On 2026-11-17 Autodesk fixed AutoCAD flaws that include an Excel data link that "can cause AutoCAD to execute an attacker-controlled program" and external-reference paths that leak Windows credentials ([ADSK-SA-2026-0021](https://www.autodesk.com/trust/security-advisories/adsk-sa-2026-0021)). The recurring bug sites are decompression and page maps in AC1018 and later, counts in the file that drive allocations, preview images, string conversion, graph cycles and active content.
 
-- `cad-axi-engine` is an internal binary. The CLI runs it as a child process with an input cap, a heap cap, a time limit and a hard kill at the deadline, inside a workbench that already has no network.
+- `cad-axi-engine` is an internal binary. The CLI runs it as a child process with an input cap, a heap cap, an address-space limit, a time limit and a hard kill at the deadline, inside a workbench that already has no network.
 - Preview images are not decoded.
 - The tool never resolves external references, images, OLE objects, data links or UNC paths. It lists them as metadata. When a source carries them, `info` and every write record say so, because an edited copy passes them on to the owner's CAD.
 - `info` and `blocks --full` show the reference filename and a lexical host-relative folder when the saved location supplies one. A same-folder reference uses `.`. An absolute Linux path inside the host folder can be made relative to it. Other absolute references show the filename, with no folder. The engine reads these values from the host drawing without opening the destination.
