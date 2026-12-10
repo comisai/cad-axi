@@ -33,6 +33,7 @@ import { metres, unitsOf } from '../model/units.ts';
 import { boxText, type ViewportView, viewportsOf } from '../model/viewports.ts';
 import { type WorldItem, walk } from '../model/world.ts';
 import { countLine, listOutput, plural, type Row } from '../output/views.ts';
+import { DrawnBoxes } from '../takeoff/boxes.ts';
 import {
   CURVES,
   elevationFields,
@@ -55,6 +56,7 @@ import {
   spaceOf,
   str,
 } from './common.ts';
+import { boxNumbers, InsertGroups, shareOf } from './insert-groups.ts';
 import { referenceFields } from './references.ts';
 
 function fileArg(input: CommandInput): string {
@@ -449,6 +451,7 @@ function detail(
   z: string,
   scale: P3 | undefined,
   view: ViewportView | undefined,
+  box: Box | null,
 ): string | null {
   if (length !== null && e.kind !== 'CIRCLE')
     return `length ${round(length, 3)}${z}`;
@@ -462,6 +465,7 @@ function detail(
       `block ${e.block ?? ''}`,
       ...(block?.external ? [`reference units ${units}`] : []),
       ...(e.attribs?.length ? [`${e.attribs.length} attributes`] : []),
+      ...(box ? [`box ${boxText(box)}`] : []),
     ].join(', ');
   }
   if (e.kind === 'DIMENSION') {
@@ -661,6 +665,10 @@ export async function query(input: CommandInput): Promise<string> {
   }
   if (input.values.nested === true && !count)
     throw usage('--nested adds to --count: give both.');
+  const merge = input.values['merge-overlaps'] === true;
+  if (merge && !count)
+    throw usage('--merge-overlaps changes --count: give both.');
+  const share = shareOf(input.values);
   if (count && !blocks.size && !matches.length)
     throw usage('--count needs at least one --block <name> or --match <text>.');
   if (count && blocks.size * Math.max(1, regions.length) > MAX_BLOCK_COUNTS)
@@ -707,6 +715,11 @@ export async function query(input: CommandInput): Promise<string> {
         ...r,
         counts: new Map<string, number>(),
         nested: new Map<string, number>(),
+        /** The duplicates among them, beyond the one each group stands for. */
+        extra: {
+          counts: new Map<string, number>(),
+          nested: new Map<string, number>(),
+        },
       }))
     : [];
   const missingHandles = new Set(handles);
@@ -714,6 +727,16 @@ export async function query(input: CommandInput): Promise<string> {
   const views = new Map(viewportsOf(d).map((v) => [v.e, v]));
   const spatial = input.values['3d'] === true;
   const instancesOf = placer();
+  // Apart from the listing's, so comparing never spends what a listing may place.
+  const comparedOf = placer();
+  const boxes = new DrawnBoxes(d);
+  // Inserts are compared when they are what was asked for.
+  const compare =
+    count || blocks.size || matches.length || types.has('INSERT')
+      ? new InsertGroups(d, boxes, share)
+      : null;
+  const inRegions = (p: Instance) =>
+    !regions.length || regions.some(({ box }) => insideBox(p.at, box));
   /** Add an insert's instances, those inside each region, to its counts. */
   const tally = (item: WorldItem, kind: 'counts' | 'nested'): boolean => {
     const e = item.e;
@@ -729,6 +752,11 @@ export async function query(input: CommandInput): Promise<string> {
       if (!n) continue;
       region[kind].set(name, (region[kind].get(name) ?? 0) + n);
       found = true;
+    }
+    if (found && compare) {
+      const kept = places?.filter(inRegions);
+      if (compare.room(kept?.length ?? instanceCount(e)))
+        compare.add(item, kept ?? comparedOf(e, item.m), kind);
     }
     return found;
   };
@@ -785,6 +813,12 @@ export async function query(input: CommandInput): Promise<string> {
       listedInserts++;
       listedInstances += instances;
       if (array) arrays++;
+      if (compare?.room(instances))
+        compare.add(
+          item,
+          regions.length && places ? places : comparedOf(e),
+          'counts',
+        );
     }
     const length = prims.length
       ? prims.reduce((s, p) => s + primLength(p, spatial), 0)
@@ -800,6 +834,7 @@ export async function query(input: CommandInput): Promise<string> {
           );
     const scale = e.kind === 'INSERT' ? insertScale(e) : undefined;
     const view = views.get(e);
+    const box = e.kind === 'INSERT' ? boxes.ofInsert(item) : null;
     const text = detail(
       d,
       e,
@@ -809,6 +844,8 @@ export async function query(input: CommandInput): Promise<string> {
         : `, Z span ${round(z.z_span, 3)}${z.z_dominant_entities ? ' (Z-dominant)' : ''}`,
       scale,
       view,
+      // With --full it has a column of its own.
+      full ? null : box,
     );
     rows.push({
       h: e.h,
@@ -818,7 +855,9 @@ export async function query(input: CommandInput): Promise<string> {
       detail: array
         ? `${text}, ${arrayText(e)}${regions.length ? `, ${instances} in region` : ''}`
         : text,
-      ...(e.kind === 'INSERT' ? { block: e.block, scale } : {}),
+      ...(e.kind === 'INSERT'
+        ? { block: e.block, scale, box: box && boxNumbers(box) }
+        : {}),
       ...(array
         ? {
             array: {
@@ -857,6 +896,53 @@ export async function query(input: CommandInput): Promise<string> {
           (!wanted.size || wanted.has(item.layer))
         )
           tally(item, 'nested');
+    if (merge && compare?.compared.refused)
+      throw new AxiError(
+        'too_large',
+        `--merge-overlaps cannot compare these inserts: ${compare.compared.refused}. Count fewer blocks or one region.`,
+      );
+    const duplicates = compare?.duplicates ?? [];
+    for (const { box, extra } of countRegions)
+      for (const g of duplicates)
+        for (const m of g.members
+          .filter((m) => !box || insideBox(m.at, box))
+          .slice(1))
+          extra[m.kind].set(m.name, (extra[m.kind].get(m.name) ?? 0) + 1);
+    /** The duplicates a --match counts in a region, by its own names only. */
+    const extraOf = (match: string, box: Box | null) => {
+      const n = { counts: 0, nested: 0 };
+      for (const g of duplicates)
+        for (const m of g.members
+          .filter(
+            (m) =>
+              (!box || insideBox(m.at, box)) &&
+              matching(m.name).includes(match),
+          )
+          .slice(1))
+          n[m.kind]++;
+      return n;
+    };
+    /** Count fields, with duplicates left out or told, as was asked. */
+    const tallied = (
+      inserts: number,
+      within: number,
+      extra: { counts: number; nested: number },
+      more: Row = {},
+    ) => {
+      const a = merge ? inserts - extra.counts : inserts;
+      const b = merge ? within - extra.nested : within;
+      const n = extra.counts + extra.nested;
+      return {
+        inserts: a,
+        ...more,
+        ...(withNested ? { nested: b, total: a + b } : {}),
+        ...(duplicates.length
+          ? merge
+            ? { duplicates_left_out: n }
+            : { without_duplicates: a + b - n }
+          : {}),
+      };
+    };
     // Named blocks always get rows; a matched name only when it is drawn.
     const sum = (kind: 'counts' | 'nested') => {
       const out = new Map<string, number>();
@@ -876,20 +962,18 @@ export async function query(input: CommandInput): Promise<string> {
           a.localeCompare(b),
       );
     const names = [...blocks, ...matched];
-    const counts = countRegions.flatMap(({ region, counts, nested }) =>
-      names.map((block) => {
-        const inserts = counts.get(block) ?? 0;
-        const within = nested.get(block) ?? 0;
-        return {
-          block,
-          region,
-          inserts,
-          ...(withNested ? { nested: within, total: inserts + within } : {}),
-        };
-      }),
+    const counts = countRegions.flatMap(({ region, counts, nested, extra }) =>
+      names.map((block) => ({
+        block,
+        region,
+        ...tallied(counts.get(block) ?? 0, nested.get(block) ?? 0, {
+          counts: extra.counts.get(block) ?? 0,
+          nested: extra.nested.get(block) ?? 0,
+        }),
+      })),
     );
     const matchCounts = matches.flatMap((match) =>
-      countRegions.map(({ region, counts, nested }) => {
+      countRegions.map(({ region, box, counts, nested }) => {
         let inserts = 0;
         let blocks = 0;
         let within = 0;
@@ -903,16 +987,16 @@ export async function query(input: CommandInput): Promise<string> {
         return {
           match,
           region,
-          inserts,
-          blocks,
-          ...(withNested ? { nested: within, total: inserts + within } : {}),
+          ...tallied(inserts, within, extraOf(match, box), { blocks }),
         };
       }),
     );
     const shown = full ? counts : counts.slice(0, limit);
+    const found = compare?.report({ full, merged: merge, count });
     const saved = save(input.io, str(input.values, 'save'), {
       ...(matches.length ? { match_counts: matchCounts } : {}),
       block_counts: counts,
+      ...found?.saved,
     });
     return listOutput({
       key: 'block_counts',
@@ -926,6 +1010,7 @@ export async function query(input: CommandInput): Promise<string> {
                 'total is inserts (stored in the space itself) plus nested (inside other blocks); report total for how many are drawn',
             }
           : {}),
+        ...found?.head,
         ...(saved ? { saved } : {}),
       },
       rows: shown,
@@ -934,8 +1019,12 @@ export async function query(input: CommandInput): Promise<string> {
         'region',
         'inserts',
         ...(withNested ? ['nested', 'total'] : []),
+        ...(duplicates.length
+          ? [merge ? 'duplicates_left_out' : 'without_duplicates']
+          : []),
       ],
       help: [
+        ...(found?.help ?? []),
         withNested
           ? 'Run `cad-axi query <file> --block <name>` for the inserts stored in the space'
           : 'Run `cad-axi query <file> --block <name>` for individual inserts',
@@ -953,7 +1042,7 @@ export async function query(input: CommandInput): Promise<string> {
   const columns = ['h', 'kind', 'layer', 'at', 'detail'];
   const showInsertFields = full && shown.some((r) => r.kind === 'INSERT');
   const showViewFields = full && shown.some((r) => 'view_box' in r);
-  if (showInsertFields) columns.push('block', 'scale');
+  if (showInsertFields) columns.push('block', 'scale', 'box');
   else if (showViewFields) columns.push('scale');
   if (showViewFields) columns.push('view_box');
   if (full && shown.some((r) => 'vertices' in r)) columns.push('vertices');
@@ -962,9 +1051,13 @@ export async function query(input: CommandInput): Promise<string> {
   if (full && shown.some((r) => 'array' in r))
     columns.push('instances', 'points');
   const length_mode = lengthMode(spatial);
+  const found = listedInserts
+    ? compare?.report({ full, merged: false, count })
+    : undefined;
   const saved = save(input.io, str(input.values, 'save'), {
     length_mode,
     entities: rows,
+    ...found?.saved,
   });
   return listOutput({
     key: 'entities',
@@ -979,18 +1072,27 @@ export async function query(input: CommandInput): Promise<string> {
             instances: `${listedInstances} inserts in ${plural(listedInserts, 'entity', 'entities')}: an array insert is one row`,
           }
         : {}),
+      ...(boxes.exhausted
+        ? {
+            boxes:
+              'not given for every insert: the blocks hold more geometry than this tool opens at once',
+          }
+        : {}),
+      ...found?.head,
       ...(saved ? { saved } : {}),
     },
     rows: showInsertFields
       ? shown.map((r) => ({
           ...r,
           ...(Array.isArray(r.scale) ? { scale: r.scale.join(',') } : {}),
+          ...(Array.isArray(r.box) ? { box: r.box.join(',') } : {}),
           ...(Array.isArray(r.points) ? { points: r.points.join('; ') } : {}),
         }))
       : shown,
     columns,
     help: rows.length
       ? [
+          ...(found?.help ?? []),
           'Run `cad-axi query <file> --handle <h>` for one entity',
           'Name handles from here in an `edit` operations file',
         ]

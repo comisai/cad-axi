@@ -91,7 +91,15 @@ One paper unit is one millimetre or inch, as the layout's page setup says, or th
 
 `cad-axi info <file> --full` lists external drawing references with their filenames and folders relative to the host drawing where known. The `availability` field in these rows and in `blocks --full` reports `present`, `missing` or `unchecked`. A present reference is a local file whose geometry is still outside the takeoff. `cad-axi texts <file> --full` shows the raw text and identifies legacy Hebrew decoding.
 
-Repeat `--block` and `--region` in one `cad-axi query` to extract inserts across several regions in one read. Add `--count` for a count per block and region, including zeros. An array insert counts as columns x rows. Add `--nested` for the inserts inside other blocks and a `total`; a drawing with an array insert gives them unasked. Use `--match <text>` to count every block whose name contains the text, and `cad-axi blocks <file> --by family` to group the per-view block names of a Revit export. `cad-axi query <file> --type INSERT --full` shows each matching insert with separate block and X/Y/Z scale fields. See the [recipes](docs/recipes.md) for examples.
+Repeat `--block` and `--region` in one `cad-axi query` to extract inserts across several regions in one read. Add `--count` for a count per block and region, including zeros. An array insert counts as columns x rows. Add `--nested` for the inserts inside other blocks and a `total`; a drawing with an array insert gives them unasked. Use `--match <text>` to count every block whose name contains the text, and `cad-axi blocks <file> --by family` to group the per-view block names of a Revit export. `cad-axi query <file> --type INSERT --full` shows each matching insert with separate block, X/Y/Z scale and `box` fields. See the [recipes](docs/recipes.md) for examples.
+
+`box` is what an insert draws, as `x0,y0,x1,y1` in world coordinates: its lines, curves, hatches and filled shapes, turned and scaled as inserted, nested blocks included. Text, points, hidden layers and external drawings are not in it, and an insert that draws nothing else has none. `query` compares these boxes, not insertion points, to find inserts that may stand for one item. `overlaps` says what it found in one sentence, and `overlap_groups` lists each group with its `finding`:
+
+- **`duplicate`:** inserts of one family whose boxes share 80% or more of the larger one, at one elevation and with equal attribute values. `--overlap-share <50 to 100>` changes the share.
+- **`stacked: elevations differ`, `stacked: attributes differ`:** they cover each other as much, but are drawn as separate items.
+- **`adjoining`:** in line and touching, or nearly. They may be lengths of one item, such as a channel, or items side by side. Check the labels.
+
+`--count` counts every insert, as before, and adds `without_duplicates` when there are duplicates. With `--merge-overlaps` it counts each `duplicate` group once and gives `duplicates_left_out`. Stacked and adjoining inserts, and different families on one insertion point, are never merged. Check a group before merging it: a section, or a plan exported flat, draws items behind or above one another on one place.
 
 `cad-axi create` reports the layer count from the written drawing, including layer `0`.
 
