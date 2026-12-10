@@ -34,6 +34,8 @@ export interface WorldItem {
   block: string | null;
   /** On a layer that is off or frozen, or inside an insert on a frozen layer. */
   hidden: boolean;
+  /** On a frozen layer, or inside an insert on one: as an insert, it shows nothing. */
+  frozen: boolean;
 }
 
 export interface WalkOptions {
@@ -149,6 +151,7 @@ export function* walk(
             : e.lw;
       const hidden =
         off(layer) || frozenHere.has(layer) || (parent?.frozen ?? false);
+      const isFrozen = (parent?.frozen ?? false) || frozen(layer);
       yield {
         e,
         m,
@@ -163,6 +166,7 @@ export function* walk(
         insert,
         block,
         hidden,
+        frozen: isFrozen,
       };
       const name =
         e.kind === 'INSERT' && options.inserts !== false
@@ -191,7 +195,7 @@ export function* walk(
         pstyle,
         lw,
         tr,
-        frozen: (parent?.frozen ?? false) || frozen(layer),
+        frozen: isFrozen,
       };
       const top = insert ?? e.h;
       if (e.kind === 'DIMENSION') {

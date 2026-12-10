@@ -105,6 +105,30 @@ cad-axi query plan.dwg --count --match "Drain - Type A" --region 0,0,40000,30000
 
 `blocks --by family` strips a trailing `-<id>-<view>` from each name. A suffix is a view when 20 or more names share it; other suffixes of a family found that way are views too. `views` lists each view, and each family row gives its inserts per view. It is a guess from names, so check the raw names with `--full`. `query --count --match` gives `match_counts`, a total per match and region (`inserts`, and with the nested counts `nested` and `total`; `blocks` counts the names with `inserts`), and a `block_counts` row for each matched name that is counted. Two views of the same floor often print on the same spot on the sheet, so count each view's region, not the whole space.
 
+### Two inserts, or one item drawn twice?
+
+```sh
+cad-axi query plan.dwg --count --block HEAD --save heads.json
+cad-axi query plan.dwg --count --block HEAD --merge-overlaps --overlap-share 90
+```
+
+Insertion points do not say. A Revit export can draw different items from one insertion point, and a block can draw away from its own. So `query` compares the box each insert draws, and lists in `overlap_groups` the inserts of one family that cover each other or touch in line:
+
+| `finding` | What it means | `--merge-overlaps` |
+|---|---|---|
+| `duplicate` | The boxes share 80% or more of the larger one (`--overlap-share`), at one elevation, with equal attribute values | Counts the group once |
+| `stacked: elevations differ` | They cover each other as much, at different elevations | Counts all |
+| `stacked: attributes differ` | They cover each other as much, with different attribute values, such as their own marks | Counts all |
+| `adjoining` | In line, and touching, partly over each other, or apart by no more than a fifth of their width | Counts all |
+
+Each group gives its `family`, how many `inserts` and block names (`blocks`) it holds, `covered` (the least percentage two of them share), `apart` (the most their insertion points are apart, in drawing units), and the `handles`, `at`, `boxes` and `layers` of its inserts. A nested insert's handle is `<outer insert>/<insert>`, and an instance of an array ends in `[column,row]`. The output shows the first groups; `--save` holds them all.
+
+By default every insert is counted, and `without_duplicates` says what the count would be with each duplicate group counted once. A duplicate is a candidate, not a verdict: a section, or a plan exported flat, draws items behind or above one another on one place. Adjoining inserts are a question too: two lengths of one channel are one drain on the schedule, and two basins side by side are two. Read the labels beside them, or render the region.
+
+Names are one family when they differ only by an element id (`V` and digits, or five digits or more) as in `Drain - Type A-1234567-PLAN`, and by the view when 20 or more names share it. Every other name is a family of its own, so `Valve-2000-PLAN` and `Valve-3000-PLAN` are never merged.
+
+### The inserts themselves
+
 Omit `--count` to extract the matching insert rows. Each matching entity appears once across all the regions. These are the inserts stored in the space itself. An array insert is one row: its `detail` gives the columns and rows, and `--save` or `--full` adds `instances` (how many, or how many lie in the regions) and `points` (where each is). `cad-axi blocks plan.dwg` counts references stored anywhere, block definitions included, so its `inserts` is not a count of what is drawn; with `--nested`, or when the drawing holds an array insert, it adds `in_model`, how many model space shows, if the two differ. Use `--save` to keep the complete result while `--limit` controls what prints.
 
 ## Look at it

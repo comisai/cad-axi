@@ -211,6 +211,17 @@ export const COMMANDS: readonly CommandSpec[] = [
         summary:
           'With --count, add the inserts inside other blocks as nested, and total. Given unasked when the drawing holds an array insert',
       },
+      'merge-overlaps': {
+        type: 'boolean',
+        summary:
+          'With --count, count each group of duplicates once: inserts of one family that cover each other, at one elevation, with equal attributes. Rows add duplicates_left_out. The default counts them all, and without_duplicates gives the merged count',
+      },
+      'overlap-share': {
+        type: 'string',
+        value: '<percent>',
+        summary:
+          'How much of the larger drawn box two inserts must share to be duplicates, 50 to 100, default 80',
+      },
       handle: {
         type: 'string',
         multiple: true,
@@ -233,7 +244,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       ...READ,
     },
     summary:
-      'Entities by kind, layer, block, region or handle, or counts of named blocks',
+      'Entities by kind, layer, block, region or handle, with the box each insert draws, or counts of named blocks. overlap_groups lists inserts of one family that cover each other (duplicate, stacked) or touch in line (adjoining)',
     run: query,
   },
   {

@@ -110,3 +110,37 @@ export function pairViews(
   }
   return out;
 }
+
+/** An element id no size is mistaken for: V and digits, or five digits or more. */
+const SURE_ID = /^(V\d+|\d{5,})$/;
+
+/**
+ * The family of each name for comparing inserts drawn on one place, where a
+ * wrong reading would take two items for one. Names are one family only when
+ * they differ in nothing but an element id, and in the view when the drawing
+ * shows it is one (`familiesOf`). `Valve-2000-PLAN` and `Valve-3000-PLAN` stay
+ * apart: those may be sizes. `key` is equal for names of one family.
+ */
+export function itemFamilies(
+  names: readonly string[],
+): Map<string, { family: string; key: string }> {
+  const known = familiesOf(names);
+  return new Map(
+    names.map((name) => {
+      const r = lastIdSplit(name);
+      const id =
+        r && name.slice(r.family.length + 1, name.length - r.view.length - 1);
+      if (!r || !id || !SURE_ID.test(id))
+        return [name, { family: name, key: name }];
+      const k = known.get(name);
+      const viewKnown = k?.family === r.family && k.view === r.view;
+      return [
+        name,
+        {
+          family: r.family,
+          key: `${r.family}\u0000${viewKnown ? '' : r.view}`,
+        },
+      ];
+    }),
+  );
+}

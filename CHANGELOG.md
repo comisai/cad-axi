@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.9
+
+A private real-drawing check against 0.2.8 passed: every field 0.2.8 gave for the queried inserts and counts was unchanged, apart from `detail`, which adds the box. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)), as no private release plan was available. This release changes no writing and not the engine.
+
+### Changed output that callers read
+
+For callers that parse results, such as the Comis drawing skills. Only `query` changes. No field or flag is renamed or removed, and no count changes unless `--merge-overlaps` is given. The details are in the list below.
+
+- `query` rows of inserts: `detail` ends in `box x0,y0,x1,y1`. With `--full` the box is a `box` column instead, and saved rows have `box` as four numbers, or null when the insert has none. `--full` output is longer, so a broad query can be refused `output_too_large`: narrow it, or read the file written by `--save`.
+- `query` with `--count`, `--block`, `--match` or `--type INSERT`: a new line `overlaps` says whether inserts of one family cover each other, and `overlap_groups` lists them when there are any: `finding` (`duplicate`, `stacked: elevations differ`, `stacked: attributes differ` or `adjoining`), `family`, `inserts`, `blocks`, `covered`, `apart`, `handles`, `at`, `boxes` and `layers`. It prints the first 5 groups (`overlap_groups_shown`), 100 with `--full`; saved results hold every group, with the block `names`.
+- `query --count`: when there are duplicates, `block_counts` and `match_counts` rows add `without_duplicates`. `inserts`, `nested` and `total` are as before.
+- New flag `--merge-overlaps`, with `--count`: each duplicate group is counted once in `inserts`, `nested` and `total`, and rows add `duplicates_left_out` in place of `without_duplicates`. It is refused `too_large` when there are too many inserts to compare.
+- New flag `--overlap-share <percent>`, from 50 to 100, default 80: how much of the larger box two inserts must share.
+
+### All changes
+
+- `query` gave insertion points only, so a caller could not tell an item drawn twice from two items, nor see that two inserts a few millimetres apart draw away from each other. Each insert now has the box it draws, and `query` reports the inserts of one family that cover each other or adjoin. Different families on one insertion point, as a Revit export draws them, are never merged.
+
 ## 0.2.8
 
 Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)), as no private release plan was available, and an AUDIT of the sample outputs in AutoCAD or DWG TrueView. A customer plan's layout was plotted privately and compared page by page with the office's own plot; nothing from it is in this repository. Writing changes in two places, both checked by the write tests and the check after each write: a layer's plot style is now kept when a drawing is written, and `edit` moving a pattern hatch keeps its pattern.
