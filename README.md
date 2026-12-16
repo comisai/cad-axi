@@ -76,6 +76,10 @@ cad-axi version                          the package, engine and ACadSharp versi
 
 `cad-axi help <command>` gives each command's flags. Takeoffs measure plan length in world XY. Pass `--3d` to measure in XYZ and check `length_mode` in the result.
 
+For a revision-bound edit, put `source_sha256` from `cad-axi info <file> --full` beside `ops` in the operations JSON. A different revision is refused before any output is published. The verified copy reports its own `sha256` and the input digest. Keep the original for comparison.
+
+`overlap` omits the same small crossing pairs as `measure` and `runs` before alignment. Its `--save` file lists the pairs under `marks` by view, insert, layer, handles and length in metres. If the crosses are intentional linework, use `--keep-marks` consistently on all three commands.
+
 `cad-axi info <file>` shows the declared insertion units, dimension measurements and text, viewport ratios, and reference scales. Its `model_views` line says how many model boxes the layout viewports show and how many print on the same place of the sheet. `--full` gives each viewport's scale and `view_box`, and the `overlaid_viewports` pairs with their model offset. `cad-axi overlap <file> --region <A> --region <B>` then says how much of view B, by layer or group and by block, view A already holds, so the two views are not added. When the drawing states no unit, confirm it from the evidence or with the drawing owner and pass `--units`. A conflicting `--units` exits with a usage error. Takeoff lengths are printed in metres once the unit is known.
 
 `cad-axi plot <file> --layout <name> --out sheet.pdf` (or `.svg`) draws a layout as AutoCAD's plot of it would, at its paper size: the layout's paper space, then each viewport's model view, cut to the viewport and scaled by it. It leaves out the layers frozen in that viewport, the layers that do not plot, and the layers that are off or frozen. A viewport's frame plots on its own layer, so a frame on a layer that does not plot is not drawn.

@@ -350,6 +350,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     name: 'overlap',
     args: FILE,
     flags: {
+      'keep-marks': KEEP_MARKS,
       region: {
         ...REGION_FLAG,
         multiple: true,
@@ -563,7 +564,8 @@ export const COMMANDS: readonly CommandSpec[] = [
         type: 'string',
         required: true,
         value: '<ops.json>',
-        summary: 'The operations, by handles from `query`',
+        summary:
+          'Operations by handle. Include source_sha256 from info --full to bind this edit to a revision',
       },
       out: OUT,
       as: AS,

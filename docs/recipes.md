@@ -22,6 +22,8 @@ cad-axi info plan.dwg --full
 
 A sheet exported from a building model can hold every view placed on it side by side in model space: plans, sections and details. `model_views` counts the model boxes the layout viewports show. Read each viewport's `scale` and `view_box` in `unit_evidence.viewports`, and pass a plan's box to `--region` to measure that view alone. `overlaid_viewports` names viewports that print on the same place, such as a floor plan and a slab plan of one floor, with the model offset between them: most of their items are the same items, so never add the two views.
 
+First check the excluded marks. The saved `marks` list identifies each pair and view. Inspect the handles. If they draw real geometry, repeat `runs`, `measure` and `overlap` with `--keep-marks`. Use the same layer and region throughout. Test a tighter tolerance if separate lines lie near each other.
+
 Net two such views with `cad-axi overlap <file> --region <view A box> --region <view B box> --layer <pipe layer> --save b-only.json`. The shift comes from the viewports, from `--shift dx,dy`, or from a vote of equal pieces. Count view A whole and add only each row's `b_only`. `blocks` matches inserts by family when block names end in the element id and the view, as in `<family>-<id>-<view>`. These are the names `blocks --by family` groups and, on a drawing too small for that, a family whose names in region A and in region B end in different views, with an id of `V` and digits or four digits or more. Other names are compared whole, so check that `blocks` has no pair of rows, one only in A and one only in B, for what is one item. A `no_overlap` refusal means the views share nothing at that shift, or two shifts fit almost as well: check the regions or give `--shift`.
 
 ## Which layers hold pipe, and how much?
@@ -185,7 +187,7 @@ A markup can also fill an area or draw a curve:
 
 ## Change a copy
 
-Take handles from `query`, write the operations, and give a new file:
+Read `info --full` before selecting handles. Put its `source_sha256` at the top level of the operations file alongside `ops`. Keep that digest with the selected handles. On mismatch stop and inspect the revised drawing before preparing another request. Omitting the digest accepts the current revision. Give a new file:
 
 ```sh
 cad-axi query plan.dwg --layer CW

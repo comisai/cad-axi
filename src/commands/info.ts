@@ -158,7 +158,8 @@ export async function info(input: CommandInput): Promise<string> {
     bytes,
     cache,
     drawing: d,
-  } = await load(input, file, 'units');
+    digest,
+  } = await load(input, file, 'units', { bind: input.values.full === true });
   const units = unitsOf(d.header.insunits, str(input.values, 'units'));
   const declared = unitsOf(d.header.insunits, undefined);
   const layouts = d.header.layouts.map((l) => {
@@ -190,6 +191,7 @@ export async function info(input: CommandInput): Promise<string> {
   const doc: Row = {
     file: name,
     format: d.header.format.toUpperCase(),
+    ...(digest ? { source_sha256: digest } : {}),
     version: d.header.version,
     release: release(d.header.version),
     bytes,

@@ -49,6 +49,55 @@ const pipe: Ent = {
   to: [10000, 0],
 };
 
+it('overlap nets the same pipe as measure and preserves each excluded pair', async () => {
+  const { run, dir } = fixture({
+    units: 4,
+    layers: LAYERS,
+    model: [
+      pipe,
+      ...cross([10000, 0], 200),
+      { kind: 'LINE', layer: 'WET-AXIS', from: [20000, 0], to: [32000, 0] },
+      ...cross([32000, 0], 150),
+    ],
+  });
+  const args = [
+    '--region',
+    '-500,-500,10500,500',
+    '--region',
+    '19500,-500,32500,500',
+    '--shift',
+    '20000,0',
+    '--layer',
+    'WET-AXIS',
+    '--tolerance',
+    '1',
+  ];
+  const result = await run('overlap', ...args, '--save', 'o.json');
+  const row = rowsOf(result, 'groups')[0];
+  assert.equal(row?.length_a, 10);
+  assert.equal(row?.length_b, 12);
+  assert.ok(Math.abs(Number(row?.b_only) - 2) < 0.01);
+  const saved = JSON.parse(readFileSync(join(dir, 'o.json'), 'utf8'));
+  assert.deepEqual(
+    saved.marks.map((v: Record<string, unknown>) => [v.view, v.length_m]),
+    [
+      ['A', 0.4],
+      ['B', 0.3],
+    ],
+  );
+  assert.equal(
+    new Set(saved.marks.flatMap((v: Record<string, unknown>) => v.handles))
+      .size,
+    4,
+  );
+  const kept = rowsOf(
+    await run('overlap', ...args, '--keep-marks'),
+    'groups',
+  )[0];
+  assert.equal(kept?.length_a, 10.4);
+  assert.equal(kept?.length_b, 12.3);
+});
+
 it('an X at a pipe end is left out of lengths and runs, and said', async () => {
   const { run, dir } = fixture({
     units: 4,

@@ -226,6 +226,10 @@ function fingerprint(path: string): string | null {
   }
 }
 
+export function sourceHash(path: string): string | null {
+  return fingerprint(path)?.split(' ')[2] ?? null;
+}
+
 /**
  * Give `onRecord` a drawing's records: from the cache when this reading of
  * this very file is kept, else from `run`, which reads the file.

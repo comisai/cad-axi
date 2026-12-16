@@ -413,6 +413,41 @@ describe('edit', () => {
     return ops;
   };
 
+  it('binds an edit to the original bytes even when handles and file size are unchanged', async () => {
+    const file = 'bound.dxf',
+      out = 'bound.dwg';
+    writeFileSync(join(dir, file), minimalEditDxf(250));
+    const ops = await resizeLine(file);
+    const base = JSON.parse(readFileSync(join(dir, ops), 'utf8'));
+    const digest = (await ok('info', file, '--full')).source_sha256;
+    assert.match(String(digest), /^[a-f0-9]{64}$/);
+    const args = ['edit', file, '--ops', ops, '--out', out];
+    for (const bad of ['wrong', null, 1]) {
+      writeFileSync(
+        join(dir, ops),
+        JSON.stringify({ ...base, source_sha256: bad }),
+      );
+      await fails('invalid_spec', ...args);
+      assert.ok(!existsSync(join(dir, out)));
+    }
+    writeFileSync(
+      join(dir, ops),
+      JSON.stringify({ ...base, source_sha256: digest }),
+    );
+    writeFileSync(join(dir, file), minimalEditDxf(251));
+    const failure = await fails('invalid_spec', ...args);
+    assert.match(String(failure.message), /revision/);
+    assert.ok(!existsSync(join(dir, out)));
+    writeFileSync(join(dir, file), minimalEditDxf(250));
+    const result = await ok(...args);
+    assert.equal(result.source_sha256, digest);
+    assert.equal(
+      (await ok('info', out, '--full')).source_sha256,
+      result.sha256,
+    );
+    assert.equal(result.entities_added, 1);
+  });
+
   for (const [kind, fixture] of [
     ['minimal', () => minimalEditDxf(250)],
     ['structured', structuredEditDxf],
