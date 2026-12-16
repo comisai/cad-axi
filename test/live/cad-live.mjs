@@ -14,6 +14,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,6 +56,23 @@ const cli = (args, cwd) => {
 };
 const rows = (doc, key) => (Array.isArray(doc[key]) ? doc[key] : []);
 
+// A large drawing can exceed the terminal limit even without any missing
+// text. Keep the complete inventory in a private directory only for this read.
+function inventory(command, path, flags) {
+  const scratch = mkdtempSync(join(tmpdir(), 'cad-inventory-'));
+  try {
+    const saved = join(scratch, 'inventory.json');
+    const result = cli([command, path, ...flags, '--save', saved], out);
+    if (result.code !== 0)
+      throw new Error(`${command} failed: ${result.doc.code ?? result.code}`);
+    const items = JSON.parse(readFileSync(saved, 'utf8'))[command];
+    if (!Array.isArray(items)) throw new Error(`Missing ${command} inventory`);
+    return items;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 const report = { at: new Date().toISOString(), files: [] };
 plan.files.forEach((file, index) => {
   const r = { file: index + 1, stages: {} };
@@ -73,19 +91,15 @@ plan.files.forEach((file, index) => {
   r.vertical = info.doc.vertical_products ? 'present' : null;
   r.stages.L2 = info.doc.units ? 'pass' : 'fail';
   r.units = info.doc.units;
-  const layers = rows(
-    cli(['layers', file.path, '--full', ...unit], out).doc,
-    'layers',
-  );
+  const layers = inventory('layers', file.path, unit);
   const found = new Map(layers.map((l) => [l.name, l]));
   const missing = (file.layers ?? []).filter((l) => !found.get(l)?.entities);
   r.stages.L3 = missing.length
     ? `fail: ${missing.length} expected layers missing or empty`
     : 'pass';
-  const texts = rows(
-    cli(['texts', file.path, '--full', '--space', 'all'], out).doc,
-    'texts',
-  ).map((t) => String(t.text));
+  const texts = inventory('texts', file.path, ['--space', 'all']).map((t) =>
+    String(t.text),
+  );
   const absent = (file.texts ?? []).filter(
     (t) => !texts.some((x) => x.includes(t)),
   );
