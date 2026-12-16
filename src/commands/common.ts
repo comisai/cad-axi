@@ -10,7 +10,12 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
-import { type CacheState, ParseCache, readThrough } from '../bridge/cache.ts';
+import {
+  type CacheState,
+  ParseCache,
+  readThrough,
+  sourceHash,
+} from '../bridge/cache.ts';
 import {
   ENGINE_TIME_CAP_MS,
   ENGINE_TIME_MS,
@@ -234,6 +239,7 @@ export function sniff(path: string): {
 }
 
 export interface Loaded extends Opened {
+  digest?: string;
   drawing: Drawing;
   cache: CacheState;
 }
@@ -247,7 +253,7 @@ export async function load(
   input: CommandInput,
   file: string,
   entities: boolean | 'units',
-  { fresh = false } = {},
+  { fresh = false, bind = false } = {},
 ): Promise<Loaded> {
   const maxBytes = positiveInt(
     input.values,
@@ -256,6 +262,7 @@ export async function load(
     MAX_BYTES_CAP,
   );
   const opened = checkFile(input.io, file, maxBytes);
+  const digest = bind ? sourceHash(opened.path) : null;
   const { drawing, cache } = await readPath(
     input.io,
     opened.path,
@@ -268,7 +275,12 @@ export async function load(
       'damaged',
       'The engine read no entities from a drawing that has some.',
     );
-  return { ...opened, drawing, cache };
+  if (bind && (!digest || digest !== sourceHash(opened.path)))
+    throw new AxiError(
+      'damaged',
+      'The drawing changed during reading. Read a stable copy.',
+    );
+  return { ...opened, drawing, cache, ...(digest ? { digest } : {}) };
 }
 
 const noEntities = (d: Drawing): boolean =>

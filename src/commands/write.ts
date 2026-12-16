@@ -3,6 +3,7 @@
 // is moved into place without replacing anything (design §8.7 to §8.9).
 
 import {
+  copyFileSync,
   existsSync,
   linkSync,
   mkdtempSync,
@@ -11,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { sourceHash } from '../bridge/cache.ts';
 import { runEngine } from '../bridge/engine.ts';
 import type { CommandInput } from '../cli/table.ts';
 import { AxiError, usage } from '../errors.ts';
@@ -21,6 +23,7 @@ import { preflight, unknownTypes } from '../write/preflight.ts';
 import {
   checkOps,
   checkSpec,
+  invalid,
   type Names,
   type Op,
   outsideCodepage,
@@ -416,9 +419,10 @@ async function editLike(
   const t = target(input);
   const {
     path: sourcePath,
+    digest,
     name,
     drawing: source,
-  } = await load(input, file, true, { fresh: true });
+  } = await load(input, file, true, { fresh: true, bind: ops === null });
   refuse(source, t.format, t.version);
   let checked: Op[] = [];
   if (ops === null) {
@@ -429,6 +433,7 @@ async function editLike(
       readJson(resolvePath(input.io, opsPath), 'ops'),
       namesOf(source),
       targetsOf(source),
+      digest,
     );
     if (!checked.length)
       throw new AxiError(
@@ -471,6 +476,18 @@ async function editLike(
   const dir = mkdtempSync(join(dirname(t.path), '.cad-axi-ops-'));
   const opsFile = join(dir, 'ops.json');
   try {
+    let working = sourcePath;
+    if (digest) {
+      // The native writer reopens by path. Give it a private snapshot of
+      // the exact revision whose handles passed preflight.
+      working = join(dir, `source.${source.header.format.toLowerCase()}`);
+      copyFileSync(sourcePath, working);
+      if (sourceHash(working) !== digest)
+        throw invalid(
+          'source_sha256',
+          'does not match the revision read for this edit.',
+        );
+    }
     writeFileSync(opsFile, JSON.stringify({ ops: sending }), { mode: 0o600 });
     const { result, sha256, bytes, written } = await writeChecked(
       input,
@@ -478,7 +495,7 @@ async function editLike(
       (tmp) =>
         engineWrite(input, [
           'edit',
-          sourcePath,
+          working,
           '--ops',
           opsFile,
           '--out',
@@ -486,7 +503,7 @@ async function editLike(
           '--as',
           t.version,
           '--max-bytes',
-          String(statSync(sourcePath).size + 1),
+          String(statSync(working).size + 1),
         ]),
       (written, added) => verifyEdit(source, written, sending, added),
     );
@@ -497,6 +514,7 @@ async function editLike(
       {
         written: t.name,
         source: name,
+        ...(digest ? { source_sha256: digest } : {}),
         format: t.format.toUpperCase(),
         version: written.header.version,
         bytes,

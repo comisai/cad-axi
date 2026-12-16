@@ -730,9 +730,22 @@ export interface Targets {
   tags: Map<string, Set<string>>;
 }
 
-export function checkOps(raw: unknown, base: Names, targets: Targets): Op[] {
+export function checkOps(
+  raw: unknown,
+  base: Names,
+  targets: Targets,
+  digest?: string,
+): Op[] {
   const o = obj(raw, 'ops');
-  only(o, ['ops'], 'ops');
+  only(o, ['ops', 'source_sha256'], 'ops');
+  if (
+    Object.hasOwn(o, 'source_sha256') &&
+    (!digest || o.source_sha256 !== digest)
+  )
+    throw invalid(
+      'source_sha256',
+      'does not match this drawing revision. Read info --full and check the handles again.',
+    );
   const list = arr(o.ops, 'ops.ops', LIMITS.ops);
   const names: Names = { ...base, layers: new Set(base.layers) };
   const touched = new Set<string>();

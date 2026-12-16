@@ -14,6 +14,7 @@ import { walk } from '../model/world.ts';
 import { bounded, render } from '../output/toon.ts';
 import { compact, type Row, tableRow } from '../output/views.ts';
 import { type Piece, piecesOf } from '../takeoff/lengths.ts';
+import { findMarks, MARK_LIMIT_M } from '../takeoff/marks.ts';
 import {
   coverPiece,
   type Feature,
@@ -193,8 +194,30 @@ export async function overlap(input: CommandInput): Promise<string> {
     ? new Set(named.flatMap((g) => [...g.layers]))
     : undefined;
   const options = { all, ...(layers ? { layers } : {}) };
-  const piecesA = piecesOf(d, owners, boxA, options).pieces;
-  const piecesB = piecesOf(d, owners, boxB, options).pieces;
+  // Use the same length basis as measure and runs before voting or sampling.
+  const marks: {
+    view: string;
+    layer: string;
+    insert: string | null;
+    handles: string[];
+    length_m: number;
+  }[] = [];
+  const viewPieces = (box: Box, view: string) => {
+    const { pieces } = piecesOf(d, owners, box, options);
+    if (input.values['keep-marks'] === true) return pieces;
+    const excluded = findMarks(pieces, MARK_LIMIT_M / factor);
+    for (const pair of excluded.pairs)
+      marks.push({
+        view,
+        layer: pair.layer,
+        insert: pair.pieces[0].item.insert,
+        handles: pair.pieces.map((p) => p.item.e.h),
+        length_m: metres(pair.length * factor),
+      });
+    return pieces.filter((p) => !excluded.pieces.has(p));
+  };
+  const piecesA = viewPieces(boxA, 'A');
+  const piecesB = viewPieces(boxB, 'B');
   const { inserts: insertsA, unnamed: unnamedA } = insertsIn(
     d,
     owners,
@@ -371,6 +394,11 @@ export async function overlap(input: CommandInput): Promise<string> {
   const head: Row = {
     summary: `${bOnlyLength} m and ${onlyB.length} insert${onlyB.length === 1 ? '' : 's'} of view B are not in view A`,
     shift: pointText(shift),
+    ...(marks.length
+      ? {
+          marks: `${marks.length} crossing pairs left out of the two views. Check --save for handles or use --keep-marks`,
+        }
+      : {}),
     shift_basis: basis,
     tolerance: `${round(tolerance, 6)} drawing units for lines, ${round(insertTolerance, 6)} for inserts`,
     lengths: `metres, from ${units.name} (${units.basis === 'file' ? 'stated by the file' : 'given'})`,
@@ -390,6 +418,7 @@ export async function overlap(input: CommandInput): Promise<string> {
     shift,
     shift_basis: basis,
     groups: groupRows,
+    ...(marks.length ? { marks } : {}),
     blocks: blockRows,
     b_only: stretches,
     b_only_inserts: onlyB.map((i) => ({
