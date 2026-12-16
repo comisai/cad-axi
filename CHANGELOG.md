@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- `overlap` excludes short crossing pairs on each view just as `measure` and `runs` do. Review the saved `marks` or restore them with `--keep-marks`. This can change the inferred shift and the reported shared and unique lengths.
+- `info --full` reports `source_sha256`. An edit can require this revision by including the digest beside `ops`. Editing uses a private snapshot checked against the parsed source. The output identifies both revisions.
+
 ## 0.2.9
 
 A private real-drawing check against 0.2.8 passed: every field 0.2.8 gave for the queried inserts and counts was unchanged, apart from `detail`, which adds the box. Not run for this release: the live test (`npm run live`) on real drawings for the release commit ([releasing](docs/releasing.md)), as no private release plan was available. This release changes no writing and not the engine.
