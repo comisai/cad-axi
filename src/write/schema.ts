@@ -10,7 +10,8 @@ import { AxiError } from '../errors.ts';
 export const LIMITS = {
   specBytes: 8 * 1024 * 1024,
   entities: 100_000,
-  ops: 1000,
+  // The engine names each added entity on one line, which must fit MAX_LINE.
+  ops: 20_000,
   layers: 1000,
   blocks: 200,
   linetypes: 100,

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { runEngine } from '../../src/bridge/engine.ts';
+import { MAX_LINE, runEngine } from '../../src/bridge/engine.ts';
 import { AxiError } from '../../src/errors.ts';
 import {
   type Drawing,
@@ -17,6 +17,7 @@ import { preflight } from '../../src/write/preflight.ts';
 import {
   checkOps,
   checkSpec,
+  LIMITS,
   type Names,
   outsideCodepage,
 } from '../../src/write/schema.ts';
@@ -248,6 +249,24 @@ describe('the specification grammar', () => {
       ),
       'invalid_spec:ops[1].h',
     );
+  });
+
+  it('an edit takes 20,000 operations, and the engine can name every entity they add', () => {
+    const line = { op: 'add_line', layer: 'SAN', from: [0, 0], to: [1, 1] };
+    const none = { kinds: new Map(), tags: new Map() };
+    const list = (n: number) => ({
+      ops: Array.from({ length: n }, () => line),
+    });
+    assert.equal(checkOps(list(20_000), base(), none).length, 20_000);
+    assert.equal(
+      code(() => checkOps(list(20_001), base(), none)),
+      'invalid_spec:ops.ops',
+    );
+    const added = Array.from({ length: LIMITS.ops }, (_, op) => ({
+      op,
+      h: 'F'.repeat(16),
+    }));
+    assert.ok(JSON.stringify(added).length < MAX_LINE * 0.9);
   });
 
   it('set_layer_props changes a layer the drawing holds, and nothing else', () => {

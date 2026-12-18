@@ -488,8 +488,9 @@ export function verifyEdit(
   ).length;
   if (added.length !== expectedAdds)
     problems.wrong += Math.abs(expectedAdds - added.length);
+  const reported = new Set(added.map((a) => a.h));
   const extra = [...after.keys()].filter(
-    (h) => !before.has(h) && !added.some((a) => a.h === h),
+    (h) => !before.has(h) && !reported.has(h),
   ).length;
   problems.wrong += extra;
   // The census: no class, object type or layer may be lost.
