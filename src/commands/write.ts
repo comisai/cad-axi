@@ -442,10 +442,12 @@ async function editLike(
         { field: 'ops' },
       );
   }
+  const paragraphs = new Set(
+    source.entities.flatMap((e) => (e.kind === 'MTEXT' ? [e.h] : [])),
+  );
   const sending = checked.map((o) =>
     o.op === 'add_mtext' ||
-    (o.op === 'set_text' &&
-      source.entities.find((e) => e.h === o.h)?.kind === 'MTEXT')
+    (o.op === 'set_text' && o.h !== undefined && paragraphs.has(o.h))
       ? { ...o, value: mtextValue(o.value ?? '') }
       : o,
   );

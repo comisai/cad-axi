@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- `edit` takes up to 20,000 operations in one file instead of 1,000. Every edit reads, writes and checks the whole drawing, so a change split into parts paid that cost once for each part. On a large drawing, an edit with thousands of operations takes about as long as one with a thousand. The help says to put all operations in one file.
+- Checking many operations is faster: text changes and added entities are looked up, not searched for.
+
+The engine is unchanged. Not run for this release: the live test (`npm run live`) on real drawings, and an AUDIT of the sample outputs in AutoCAD or DWG TrueView.
+
 ## 0.3.0
 
 - `overlap` excludes short crossing pairs on each view just as `measure` and `runs` do. Review the saved `marks` or restore them with `--keep-marks`. This can change the inferred shift and the reported shared and unique lengths.

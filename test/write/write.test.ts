@@ -587,6 +587,50 @@ describe('edit', () => {
     assert.ok(!readdirSync(dir).some((f) => f.startsWith('.cad-axi-')));
   });
 
+  it('applies thousands of changes in one edit, each read back', async () => {
+    const n = 2500;
+    const at = (i: number): [number, number] => [(i % 50) * 10, 10 * (i / 50)];
+    writeFileSync(
+      join(dir, 'many.json'),
+      JSON.stringify({
+        units: 'mm',
+        layers: [{ name: 'MARK', color: 1 }],
+        entities: Array.from({ length: n }, (_, i) => ({
+          kind: 'mtext',
+          layer: 'MARK',
+          at: at(i),
+          height: 2,
+          value: `old ${i}`,
+        })),
+      }),
+    );
+    await ok('create', '--spec', 'many.json', '--out', 'many.dwg');
+    await ok('query', 'many.dwg', '--type', 'MTEXT', '--save', 'many-q.json');
+    const saved = JSON.parse(readFileSync(join(dir, 'many-q.json'), 'utf8'));
+    const handles: string[] = saved.entities.map((e: { h: string }) => e.h);
+    assert.equal(handles.length, n);
+    writeFileSync(
+      join(dir, 'many-ops.json'),
+      JSON.stringify({
+        ops: [
+          ...handles.map((h, i) => ({ op: 'set_text', h, value: `new ${i}` })),
+          ...handles.map((_, i) => ({
+            op: 'add_line',
+            layer: 'MARK',
+            from: at(i),
+            to: [at(i)[0] + 5, at(i)[1]],
+          })),
+        ],
+      }),
+    );
+    const doc = await ok(
+      ...['edit', 'many.dwg', '--ops', 'many-ops.json', '--out', 'many2.dwg'],
+    );
+    assert.equal(doc.operations, 2 * n);
+    assert.equal(doc.entities_changed, n);
+    assert.equal(doc.entities_added, n);
+  });
+
   it('refuses a drawing it cannot carry, naming what would be lost', async () => {
     // An R12 DXF, as older programs write it, keeps attributes apart.
     const r12 = [

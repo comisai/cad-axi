@@ -565,7 +565,7 @@ export const COMMANDS: readonly CommandSpec[] = [
         required: true,
         value: '<ops.json>',
         summary:
-          'Operations by handle. Include source_sha256 from info --full to bind this edit to a revision',
+          'Operations by handle, at most 20000. Put them all in one file: every edit reads, writes and checks the whole drawing. Include source_sha256 from info --full to bind this edit to a revision',
       },
       out: OUT,
       as: AS,
